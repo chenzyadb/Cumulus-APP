@@ -1,9 +1,10 @@
 package cumulus.battery.stats.utils
 
-import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.io.OutputStream
 import java.io.Serializable
 import java.security.MessageDigest
+import java.security.DigestOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,7 +76,7 @@ class HistorySnapshot private constructor(
         session, rows.takeWhile { it.timestamp <= session.ref.lastTimestamp }.map { it.toRecord() })
 
     fun chart(session: Session): HistoryChart {
-        val padding = (session.duration / 4).coerceIn(60L, 3600L)
+        val padding = (session.duration / 4).coerceIn(1L, 3600L)
         val nearby = rows.filter { it.timestamp >= session.ref.firstTimestamp - padding &&
             it.timestamp <= session.ref.lastTimestamp + padding }
         val runs = mutableListOf<MutableList<HistorySample>>()
@@ -136,14 +137,18 @@ private fun kind(status: Int): SessionKind? = when (status) {
 }
 
 private fun digest(rows: List<HistorySample>): String {
-    val bytes = ByteArrayOutputStream()
-    DataOutputStream(bytes).use { out -> rows.forEach {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val sink = object : OutputStream() {
+        override fun write(value: Int) = Unit
+        override fun write(buffer: ByteArray, offset: Int, length: Int) = Unit
+    }
+    DataOutputStream(DigestOutputStream(sink, digest)).use { out -> rows.forEach {
         out.writeLong(it.timestamp)
         val name = it.packageName.toByteArray(Charsets.UTF_8)
         out.writeInt(name.size); out.write(name)
         out.writeInt(it.status); out.writeInt(it.percentage); out.writeInt(it.power); out.writeInt(it.temperature)
     } }
-    return MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()).joinToString("") { "%02x".format(it) }
+    return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 private fun simplify(rows: List<HistorySample>): List<HistorySample> {

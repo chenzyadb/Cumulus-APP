@@ -8,4 +8,3 @@ data class BatteryStatsItem(
     var batteryPower: Int = 0,
     var batteryTemperature: Int = 0
 )
-

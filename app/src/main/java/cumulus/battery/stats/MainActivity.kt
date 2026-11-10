@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
                             BatteryBasicInfoBar()
                             PowerConsumptionAnalysisButton()
                             ChargingProcessButton()
+                            HistoryButton()
                             AdditionalFunctionButton()
                             SettingsButton()
                         }
@@ -434,6 +435,17 @@ class MainActivity : ComponentActivity() {
             val intent =
                 Intent(applicationContext, PowerConsumptionAnalysisActivity::class.java)
             startActivity(intent)
+        }
+    }
+
+    @Composable
+    private fun HistoryButton() {
+        GoToButton(
+            modifier = Modifier.padding(top = 5.dp).height(50.dp).fillMaxWidth(),
+            icon = AppCompatResources.getDrawable(applicationContext, R.drawable.analysis),
+            text = "历史记录"
+        ) {
+            startActivity(Intent(applicationContext, HistoryActivity::class.java))
         }
     }
 

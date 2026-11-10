@@ -146,6 +146,35 @@ class BatteryDataSQLHelper(context: Context) :
         return null
     }
 
+    fun readHistory(now: Long): List<BatteryStatsItem> {
+        val database = readableDatabase
+        database.beginTransactionNonExclusive()
+        try {
+            val exists = database.rawQuery(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?", arrayOf(tableName)
+            ).use { it.moveToFirst() }
+            if (!exists) return emptyList()
+            val records = mutableListOf<BatteryStatsItem>()
+            database.query(tableName, null, "timestamp >= ? AND timestamp <= ?",
+                arrayOf((now - HISTORY_WINDOW_SECONDS).toString(), now.toString()),
+                null, null, "timestamp ASC").use { cursor ->
+                val timestamp = cursor.getColumnIndexOrThrow("timestamp")
+                val packageName = cursor.getColumnIndexOrThrow("packageName")
+                val status = cursor.getColumnIndexOrThrow("batteryStatus")
+                val percentage = cursor.getColumnIndexOrThrow("batteryPercentage")
+                val power = cursor.getColumnIndexOrThrow("batteryPower")
+                val temperature = cursor.getColumnIndexOrThrow("batteryTemperature")
+                while (cursor.moveToNext()) records.add(BatteryStatsItem(cursor.getLong(timestamp),
+                    cursor.getString(packageName), cursor.getInt(status), cursor.getInt(percentage),
+                    cursor.getInt(power), cursor.getInt(temperature)))
+            }
+            database.setTransactionSuccessful()
+            return records
+        } finally {
+            database.endTransaction()
+        }
+    }
+
     fun deleteAll() {
         try {
             writableDatabase.execSQL("DROP TABLE IF EXISTS ${tableName}")

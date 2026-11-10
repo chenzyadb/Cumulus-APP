@@ -43,6 +43,11 @@
             android:label="充电过程"
             android:theme="@style/Theme.Cumulus" />
 
+        <activity android:name=".HistoryActivity" android:exported="false"
+            android:label="历史记录" android:theme="@style/Theme.Cumulus" />
+        <activity android:name=".HistoryDetailActivity" android:exported="false"
+            android:label="记录详情" android:theme="@style/Theme.Cumulus" />
+
         <activity
             android:name=".AdditionalFunctionActivity"
             android:exported="false"

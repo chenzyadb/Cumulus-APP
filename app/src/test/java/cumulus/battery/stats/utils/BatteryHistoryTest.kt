@@ -24,7 +24,7 @@ class BatteryHistoryTest {
         assertTrue(sessions.last().incomplete)
     }
     @Test fun unknownSeparatesAndDoesNotInventSession() {
-        val data = snapshot(row(100), row(102, 1), row(104))
+        val data = snapshot(row(100), row(116), row(118, 1), row(120, 2))
         assertEquals(2, data.sessions.size)
         assertEquals(SessionBoundary.UNKNOWN, data.sessions.first().ref.end)
         assertEquals(2, data.chart(data.sessions.first()).contextRuns.size)
@@ -89,10 +89,10 @@ class BatteryHistoryTest {
     }
     @Test fun contextAndSelectionUseSameRelativeLongTimeAxis() {
         val base = 1900000000L
-        val data = snapshot(row(base), row(base + 2, 2), row(base + 4, 2), row(base + 6), now = base + 10)
+        val data = snapshot(row(base), row(base + 2, 2), row(base + 10, 2), row(base + 12), now = base + 20)
         val chart = data.chart(data.sessions[1])
-        assertEquals(1f / 3, chart.x(base + 2), 0.0001f)
-        assertEquals(2f / 3, chart.x(base + 4), 0.0001f)
+        assertEquals(1f / 6, chart.x(base + 2), 0.0001f)
+        assertEquals(5f / 6, chart.x(base + 10), 0.0001f)
     }
     @Test fun zeroAppDenominatorIsUnavailable() {
         assertNull(appUsedPercentage(BatteryStatsReport(duration = 20, averagePower = 2000), ScreenPowerStats()))

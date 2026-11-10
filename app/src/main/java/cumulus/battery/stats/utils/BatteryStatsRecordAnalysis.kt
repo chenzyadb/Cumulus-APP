@@ -510,4 +510,3 @@ class BatteryStatsRecordAnalysis private constructor(
         return BatteryHealthReport()
     }
 }
-

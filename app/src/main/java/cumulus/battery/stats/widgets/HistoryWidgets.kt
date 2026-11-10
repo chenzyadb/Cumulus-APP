@@ -1,0 +1,80 @@
+package cumulus.battery.stats.widgets
+
+import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cumulus.battery.stats.R
+import cumulus.battery.stats.ui.theme.CumulusTheme
+import cumulus.battery.stats.ui.theme.cumulusColor
+import cumulus.battery.stats.utils.*
+import java.util.TimeZone
+
+sealed interface HistoryLoadState<out T> {
+    data object Loading : HistoryLoadState<Nothing>
+    data class Ready<T>(val value: T) : HistoryLoadState<T>
+    data object Unavailable : HistoryLoadState<Nothing>
+    data object Failed : HistoryLoadState<Nothing>
+}
+
+fun historyLabel(timestamp: Long, pattern: String = "MM-dd HH:mm"): String =
+    historyTime(timestamp, Build.VERSION.SDK_INT >= Build.VERSION_CODES.P, TimeZone.getDefault(), pattern)
+
+fun sessionStatus(session: Session, now: Long): String = buildList {
+    if (session.ongoing) add(if (now - session.ref.lastTimestamp <= HISTORY_GAP_SECONDS) "进行中 · 截至末次采样" else "结束未确认")
+    if (session.incomplete) add("记录不完整")
+}.joinToString(" · ")
+
+@Composable
+fun HistoryPage(title: String, onBack: () -> Unit, content: LazyListScope.() -> Unit) {
+    CumulusTheme {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Scaffold(topBar = {
+                Row(Modifier.padding(top = 10.dp, start = 10.dp, end = 10.dp).height(50.dp).fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onBack, modifier = Modifier.size(50.dp), shape = RoundedCornerShape(10.dp)) {
+                        Image(painterResource(R.drawable.arrow_back), contentDescription = "返回", modifier = Modifier.size(32.dp))
+                    }
+                    Text(title, Modifier.padding(start = 10.dp), fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+            }) { padding ->
+                LazyColumn(Modifier.fillMaxSize().padding(padding), state = rememberLazyListState(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+            }
+        }
+    }
+}
+
+@Composable
+fun HistoryCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,
+        RoundedCornerShape(10.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+}
+
+@Composable
+fun HistoryMessage(text: String, action: String? = null, onAction: () -> Unit = {}) {
+    HistoryCard {
+        Text(text, fontSize = 14.sp, color = MaterialTheme.colorScheme.secondary)
+        if (action != null) TextButton(onClick = onAction) { Text(action, color = cumulusColor().blue) }
+    }
+}
+
+@Composable
+fun HistorySectionTitle(text: String) {
+    Text(text, Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp), fontSize = 14.sp,
+        color = cumulusColor().purple, fontWeight = FontWeight.Bold)
+}
