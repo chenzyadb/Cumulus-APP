@@ -5,15 +5,6 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-data class BatteryStatsItem(
-    var timestamp: Long = 0,
-    var packageName: String = "",
-    var batteryStatus: Int = 0,
-    var batteryPercentage: Int = 0,
-    var batteryPower: Int = 0,
-    var batteryTemperature: Int = 0
-)
-
 class BatteryDataSQLHelper(context: Context) :
     SQLiteOpenHelper(context, "battery_data.db", null, 1) {
 

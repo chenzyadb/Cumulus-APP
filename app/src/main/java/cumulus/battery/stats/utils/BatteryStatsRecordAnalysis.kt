@@ -63,9 +63,28 @@ private data class ScreenPowerSummary(
     val screenOff: ScreenPowerStats
 )
 
-class BatteryStatsRecordAnalysis(private val records: List<BatteryStatsItem>) {
-    private val dischargingRecords = getLastDischargingRecords()
-    private val chargingRecords = getLastChargingRecords()
+class BatteryStatsRecordAnalysis private constructor(
+    private val records: List<BatteryStatsItem>,
+    private val dischargingRecords: List<BatteryStatsItem>,
+    private val chargingRecords: List<BatteryStatsItem>,
+    private val historical: Boolean
+) {
+    constructor(records: List<BatteryStatsItem>) : this(records, emptyList(), emptyList(), false)
+
+    private val selectedDischargingRecords = if (historical) dischargingRecords else getLastDischargingRecords()
+    private val selectedChargingRecords = if (historical) chargingRecords else getLastChargingRecords()
+
+    companion object {
+        fun forSession(session: Session, healthRecords: List<BatteryStatsItem>): BatteryStatsRecordAnalysis {
+            val selected = session.samples.map { it.toRecord() }
+            return BatteryStatsRecordAnalysis(
+                healthRecords,
+                if (session.ref.kind == SessionKind.DISCHARGING) selected else emptyList(),
+                if (session.ref.kind == SessionKind.CHARGING) selected else emptyList(),
+                true
+            )
+        }
+    }
 
     private fun getLastChargingRecords(): List<BatteryStatsItem> {
         if (records.isEmpty()) {
@@ -103,33 +122,11 @@ class BatteryStatsRecordAnalysis(private val records: List<BatteryStatsItem>) {
     }
 
     private fun getLastDischargingRecords(): List<BatteryStatsItem> {
-        if (records.isNotEmpty()) {
-            var endPos = 0
-            for (i in records.lastIndex downTo 0) {
-                if (records[i].batteryStatus == BatteryManager.BATTERY_STATUS_DISCHARGING ||
-                    records[i].batteryStatus == BatteryManager.BATTERY_STATUS_NOT_CHARGING
-                ) {
-                    endPos = i
-                    break
-                }
-            }
-
-            var beginPos = endPos
-            for (i in endPos downTo 0) {
-                if (records[i].batteryStatus != BatteryManager.BATTERY_STATUS_DISCHARGING &&
-                    records[i].batteryStatus != BatteryManager.BATTERY_STATUS_NOT_CHARGING
-                ) {
-                    beginPos = i
-                    break
-                }
-            }
-            if (beginPos == endPos) {
-                beginPos = 0
-            }
-
-            return records.subList(beginPos, endPos)
-        }
-        return listOf()
+        val end = records.indexOfLast { it.isDischarging() }
+        if (end < 0) return emptyList()
+        var start = end
+        while (start > 0 && records[start - 1].isDischarging()) start--
+        return records.subList(start, end + 1)
     }
 
     private fun generateBatteryStatsReport(
@@ -146,7 +143,8 @@ class BatteryStatsRecordAnalysis(private val records: List<BatteryStatsItem>) {
             for (item in records) {
                 timestampList.add(item.timestamp)
                 percentageList.add(item.batteryPercentage)
-                if (item.batteryStatus == BatteryManager.BATTERY_STATUS_CHARGING) {
+                if (item.batteryStatus == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    item.batteryStatus == BatteryManager.BATTERY_STATUS_FULL) {
                     powerList.add(
                         when {
                             (item.batteryPower > 0) -> item.batteryPower
@@ -277,7 +275,7 @@ class BatteryStatsRecordAnalysis(private val records: List<BatteryStatsItem>) {
     private fun calculateScreenOnAveragePower(): Double {
         var totalPower = 0.0
         var recordNum = 0
-        for (record in dischargingRecords) {
+        for (record in selectedDischargingRecords) {
             if (record.packageName != "standby" && record.batteryPower < 0) {
                 totalPower += -record.batteryPower.toDouble()
                 recordNum++
@@ -320,11 +318,11 @@ class BatteryStatsRecordAnalysis(private val records: List<BatteryStatsItem>) {
         var screenOffDuration = 0L
         var totalUsedPercentage = 0
         var screenOffUsedPercentage = 0.0
-        for (i in 0 until dischargingRecords.lastIndex) {
-            val currentRecord = dischargingRecords[i]
-            val nextRecord = dischargingRecords[i + 1]
+        for (i in 0 until selectedDischargingRecords.lastIndex) {
+            val currentRecord = selectedDischargingRecords[i]
+            val nextRecord = selectedDischargingRecords[i + 1]
             val intervalDuration = getIntervalDuration(currentRecord, nextRecord)
-            if (intervalDuration <= 0L) {
+            if (intervalDuration <= 0L || (historical && intervalDuration > HISTORY_GAP_SECONDS)) {
                 continue
             }
 
@@ -424,9 +422,9 @@ class BatteryStatsRecordAnalysis(private val records: List<BatteryStatsItem>) {
 
     private fun calculateAppStats(): Map<String, BatteryStatsReport> {
         val appStats: MutableMap<String, BatteryStatsReport> = mutableMapOf()
-        if (dischargingRecords.isNotEmpty()) {
+        if (selectedDischargingRecords.isNotEmpty()) {
             val perappRecords: MutableMap<String, MutableList<BatteryStatsItem>> = mutableMapOf()
-            for (item in dischargingRecords) {
+            for (item in selectedDischargingRecords) {
                 if (!perappRecords.contains(item.packageName)) {
                     perappRecords[item.packageName] = mutableListOf()
                 }
@@ -446,7 +444,7 @@ class BatteryStatsRecordAnalysis(private val records: List<BatteryStatsItem>) {
 
     private fun calculateChargingStats(): BatteryStatsReport {
         val batteryStatsReport = generateBatteryStatsReport(
-            chargingRecords,
+            selectedChargingRecords,
             useElapsedDuration = true
         )
         if (batteryStatsReport != null) {
@@ -463,7 +461,8 @@ class BatteryStatsRecordAnalysis(private val records: List<BatteryStatsItem>) {
                 if (records[pos].batteryStatus == BatteryManager.BATTERY_STATUS_CHARGING) {
                     val sample: MutableList<BatteryStatsItem> = mutableListOf()
                     for (i in pos until records.size) {
-                        if (records[i].batteryStatus == BatteryManager.BATTERY_STATUS_CHARGING) {
+                        if (records[i].batteryStatus == BatteryManager.BATTERY_STATUS_CHARGING &&
+                            (sample.isEmpty() || records[i].timestamp - sample.last().timestamp <= MAX_RECORD_GAP_SECONDS)) {
                             sample.add(records[i])
                         } else {
                             break
@@ -511,3 +510,4 @@ class BatteryStatsRecordAnalysis(private val records: List<BatteryStatsItem>) {
         return BatteryHealthReport()
     }
 }
+

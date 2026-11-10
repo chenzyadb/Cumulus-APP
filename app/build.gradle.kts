@@ -60,6 +60,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation(libs.appcompat)
     implementation(libs.core.ktx)
     implementation(libs.compose.ui)
