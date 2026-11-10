@@ -5,113 +5,150 @@ import org.junit.Test
 import java.util.TimeZone
 
 class BatteryHistoryTest {
-    private fun row(t: Long, status: Int = 3, percentage: Int = 50, power: Int = -2000) =
-        BatteryStatsItem(t, "app", status, percentage, power, 30)
+    private fun row(t: Long, connected: Int = 0, event: Int = 0, status: Int = if (connected == 1) 2 else 3,
+        percentage: Int = 50, power: Int = if (connected == 1) 5000 else -2000,
+        network: Int = 1, capture: Long = 1) =
+        BatteryStatsItem(t, "app", status, percentage, power, 30, network, connected, event, capture)
     private fun snapshot(vararg rows: BatteryStatsItem, now: Long = 1000) = HistorySnapshot.build(rows.toList(), now)
+    private fun complete() = listOf(row(100, event = 2), row(102, percentage = 49), row(104, 1, 1))
 
-    @Test fun fullContinuesChargingButDoesNotBecomeDischargePower() {
-        val rows = (0..11).map { row(100L + it * 2, if (it < 6) 2 else 5, 95 + (it / 2).coerceAtMost(5), if (it < 6) 5000 else -2000) }
+    @Test fun currentCandidateNeverAppears() {
+        assertTrue(snapshot(row(100, event = 2), row(102)).sessions.isEmpty())
+    }
+    @Test fun statusOnlyLegacyDataCannotProvePowerEvents() {
+        assertTrue(snapshot(BatteryStatsItem(100, "app", 3, 50, -2000, 30),
+            BatteryStatsItem(102, "app", 2, 50, 5000, 30)).sessions.isEmpty())
+    }
+    @Test fun initialSnapshotIsNotAnEvent() {
+        assertTrue(snapshot(row(100), row(102, 1, 1)).sessions.isEmpty())
+    }
+    @Test fun actualEventsCompletePrecedingPhysicalPowerSession() {
+        val session = HistorySnapshot.build(complete(), 1000).sessions.single()
+        assertEquals(SessionKind.DISCHARGING, session.ref.kind)
+        assertEquals(4L, session.duration)
+        assertEquals(listOf(100L, 102L), session.samples.map { it.timestamp })
+        assertEquals(104L, session.endpoint.timestamp)
+    }
+    @Test fun endpointPowerAndAppDoNotEnterPreviousStatistics() {
+        val rows = (0..11).map { row(100L + it * 2, event = if (it == 0) 2 else 0) } +
+            row(124, 1, 1, power = 999999).copy(packageName = "next.app")
         val data = HistorySnapshot.build(rows, 1000)
+        val report = data.analysis(data.sessions.single()).analyzePowerConsumption(5000)
+        assertFalse(report.appStats.containsKey("next.app"))
+        assertEquals(2000, report.screenOn.averagePower)
+        assertEquals(24L, report.screenOn.duration)
+    }
+    @Test fun chargingSummaryIncludesEventEndLevelAndTimeWithoutOppositePower() {
+        val rows = (0..11).map { row(100L + it * 2, 1, if (it == 0) 1 else 0, percentage = 10 + it,
+                power = if (it == 11) 17000 else 5000).copy(batteryTemperature = if (it == 11) 90 else 30) } +
+            row(124, 0, 2, percentage = 22, power = -999999)
+        val data = HistorySnapshot.build(rows, 1000)
+        val report = data.analysis(data.sessions.single()).analyzeCharging().chargingStats
+        assertEquals(24L, report.duration)
+        assertEquals(12, report.percentageDifference)
+        assertEquals(6000, report.averagePower)
+        assertEquals(35, report.averageTemperature)
+    }
+    @Test fun fullAndNotChargingDoNotEndPhysicalCharging() {
+        val data = snapshot(row(100, 1, 1), row(102, 1, status = 5), row(104, 1, status = 4), row(106, 0, 2))
         assertEquals(1, data.sessions.size)
         assertEquals(SessionKind.CHARGING, data.sessions.single().ref.kind)
-        assertEquals(2500, data.analysis(data.sessions.single()).analyzeCharging().chargingStats.averagePower)
+        assertEquals(6L, data.sessions.single().duration)
     }
-    @Test fun gapThresholdMatchesConservativeTwelveMissedIdleSamples() {
-        assertEquals(1, snapshot(row(100), row(220)).sessions.size)
-        val sessions = snapshot(row(100), row(221)).sessions
-        assertEquals(2, sessions.size)
-        assertEquals(SessionBoundary.GAP, sessions.first().ref.end)
-        assertTrue(sessions.last().incomplete)
+    @Test fun longGapDoesNotFabricateCompletion() {
+        assertTrue(snapshot(row(100, event = 2), row(500)).sessions.isEmpty())
     }
-    @Test fun unknownSeparatesAndDoesNotInventSession() {
-        val data = snapshot(row(100), row(116), row(118, 1), row(120, 2))
-        assertEquals(2, data.sessions.size)
-        assertEquals(SessionBoundary.UNKNOWN, data.sessions.first().ref.end)
-        assertEquals(2, data.chart(data.sessions.first()).contextRuns.size)
+    @Test fun sameCaptureGapCanFinishOnlyAtActualEventAndChartBreaks() {
+        val data = snapshot(row(100, event = 2), row(102), row(500), row(502, 1, 1))
+        val session = data.sessions.single()
+        assertEquals(402L, session.duration)
+        assertEquals(2, data.chart(session).selectedRuns.size)
+        assertEquals(4L, data.analysis(session).analyzePowerConsumption(5000).screenOn.duration)
     }
-    @Test fun explicitSevenDayWindowMarksFirstRunIncomplete() {
-        val now = HISTORY_WINDOW_SECONDS + 100
-        val data = snapshot(row(99), row(100), row(102), row(now + 1), now = now)
-        assertEquals(listOf(100L, 102L), data.sessions.single().samples.map { it.timestamp })
-        assertEquals(SessionBoundary.RETENTION, data.sessions.single().ref.start)
+    @Test fun unknownPhysicalStateInvalidatesCandidate() {
+        assertTrue(snapshot(row(100, event = 2), row(102, -1), row(104), row(106, 1, 1)).sessions.isEmpty())
     }
-    @Test fun oldShortChargingIsSelectedWithoutTenPercentFallback() {
-        val data = snapshot(row(100, 2, 10, 5000), row(102, 2, 11, 5000), row(104),
-            row(106, 2, 20, 5000), row(108, 2, 90, 5000))
-        val selected = data.resolve(data.sessions.first().ref)!!
-        assertEquals(11, selected.samples.last().percentage)
-        assertEquals(0L, data.analysis(selected).analyzeCharging().chargingStats.duration)
-        assertEquals(2, selected.ref.sampleCount)
+    @Test fun unknownChargeStatusDoesNotReplacePhysicalEvidence() {
+        assertEquals(1, snapshot(row(100, event = 2), row(102, status = 1), row(104, 1, 1)).sessions.size)
     }
-    @Test fun appendedSamplesPreserveFrozenOngoingPrefix() {
-        val ref = snapshot(row(100), row(102)).sessions.single().ref
-        val resolved = snapshot(row(100), row(102), row(104)).resolve(ref)!!
-        assertEquals(102L, resolved.ref.lastTimestamp)
-        assertEquals(2, resolved.samples.size)
+    @Test fun unobservedStateChangeCannotFinishCandidate() {
+        assertTrue(snapshot(row(100, event = 2), row(102, 1), row(104, 1, 1)).sessions.isEmpty())
     }
-    @Test fun sameSecondReplacementRejectsIdentity() {
-        val ref = snapshot(row(100), row(102)).sessions.single().ref
-        assertNull(snapshot(row(100), row(102, percentage = 49)).resolve(ref))
+    @Test fun restartEvenOnSamePowerInvalidatesCandidate() {
+        assertTrue(snapshot(row(100, event = 2), row(102, capture = 2), row(104, 1, 1, capture = 2)).sessions.isEmpty())
     }
-    @Test fun deletionAndExpiryRejectIdentity() {
-        val ref = snapshot(row(100), row(102)).sessions.single().ref
-        assertNull(snapshot(row(102)).resolve(ref))
-        assertNull(snapshot(row(100), row(102), now = HISTORY_WINDOW_SECONDS + 103).resolve(ref))
-        assertNull(snapshot().resolve(ref))
+    @Test fun restartOnOppositePowerDoesNotFabricateCompletion() {
+        assertTrue(snapshot(row(100, event = 2), row(102, 1, capture = 2), row(104, 0, 2, capture = 2)).sessions.isEmpty())
     }
-    @Test fun previousBoundaryReplacementRejectsIdentity() {
-        val ref = snapshot(row(98, 2), row(100), row(102)).sessions.last().ref
-        assertNull(snapshot(row(98, 1), row(100), row(102)).resolve(ref))
+    @Test fun eventAfterRestartCanStartNewCompleteSession() {
+        val data = snapshot(row(100, event = 2), row(102, 1, 1, capture = 2), row(104, 0, 2, capture = 2))
+        assertEquals(1, data.sessions.size)
+        assertEquals(102L, data.sessions.single().ref.firstTimestamp)
     }
-    @Test fun completedBoundaryReplacementRejectsIdentity() {
-        val ref = snapshot(row(100), row(102), row(104, 2)).sessions.first().ref
-        assertNull(snapshot(row(100), row(102), row(104, 1)).resolve(ref))
+    @Test fun sevenDayRetentionCannotInventStart() {
+        val now = HISTORY_WINDOW_SECONDS + 101
+        assertTrue(snapshot(row(100, event = 2), row(102), row(104, 1, 1), now = now).sessions.isEmpty())
     }
-    @Test fun healthCannotSeeFutureCharging() {
-        val selectedRows = listOf(row(100), row(102, percentage = 49))
-        val future = (0..110).map { row(200L + it * 2, 2, 10 + it * 80 / 110, 20000) }
-        val before = HistorySnapshot.build(selectedRows, 1000)
-        val after = HistorySnapshot.build(selectedRows + future, 1000)
+    @Test fun mutationDeletionExpiryAndEndpointChangeRejectIdentity() {
+        val rows = complete()
+        val ref = HistorySnapshot.build(rows, 1000).sessions.single().ref
+        assertNull(HistorySnapshot.build(rows.map { if (it.timestamp == 102L) it.copy(networkType = 2) else it }, 1000).resolve(ref))
+        assertNull(HistorySnapshot.build(rows.drop(1), 1000).resolve(ref))
+        assertNull(HistorySnapshot.build(rows, HISTORY_WINDOW_SECONDS + 101).resolve(ref))
+        assertNull(HistorySnapshot.build(rows.dropLast(1) + rows.last().copy(powerEvent = 0), 1000).resolve(ref))
+        assertNull(HistorySnapshot.build(rows.dropLast(1) + rows.last().copy(batteryPercentage = 49), 1000).resolve(ref))
+    }
+    @Test fun futureSamplesCannotChangeCompletedSelectionOrHealth() {
+        val rows = complete().map { if (it.powerEvent == 1) it.copy(batteryPercentage = 10) else it }
+        val before = HistorySnapshot.build(rows, 1000)
+        val future = (0..110).map { row(200L + it * 2, 1, percentage = 10 + it * 80 / 110, power = 20000) }
+        val after = HistorySnapshot.build(rows + future, 1000)
         val selected = after.resolve(before.sessions.single().ref)!!
-        val report = after.analysis(selected).analyzeCharging()
-        assertEquals(0, report.batteryHealth.sampleSize)
-        assertTrue(BatteryStatsRecordAnalysis(selectedRows + future).analyzeCharging().batteryHealth.sampleSize > 0)
+        assertEquals(0, after.analysis(selected).analyzeCharging().batteryHealth.sampleSize)
+        assertTrue(BatteryStatsRecordAnalysis(rows + future).analyzeCharging().batteryHealth.sampleSize > 0)
     }
-    @Test fun healthDoesNotJoinAcrossMissingSamples() {
-        val rows = (0..110).map { row(100L + it * 2 + if (it > 55) 200 else 0, 2, 10 + it * 80 / 110, 20000) }
-        assertEquals(0, BatteryStatsRecordAnalysis(rows).analyzeCharging().batteryHealth.sampleSize)
-    }
-    @Test fun singlePointHasStableChartDomain() {
-        val data = snapshot(row(100))
+    @Test fun networkSwitchesSurviveLongChartSimplification() {
+        val rows = (0..2000).map { row(100L + it * 2, event = if (it == 0) 2 else 0,
+            network = if (it == 1001) 2 else 1) } + row(4102, 1, 1)
+        val data = HistorySnapshot.build(rows, 5000)
         val chart = data.chart(data.sessions.single())
-        assertEquals(0.5f, chart.x(100), 0.0001f)
-        assertEquals(1, chart.selected.size)
+        assertEquals(listOf(1, 2, 1), chart.selectedRuns.map { it.first().networkType })
+        assertTrue(chart.selectedRuns.flatten().any { it.timestamp == 2102L })
+        assertTrue(chart.selectedRuns.flatten().size < rows.size)
     }
-    @Test fun contextAndSelectionUseSameRelativeLongTimeAxis() {
-        val base = 1900000000L
-        val data = snapshot(row(base), row(base + 2, 2), row(base + 10, 2), row(base + 12), now = base + 20)
-        val chart = data.chart(data.sessions[1])
-        assertEquals(1f / 6, chart.x(base + 2), 0.0001f)
-        assertEquals(5f / 6, chart.x(base + 10), 0.0001f)
+    @Test fun chartDoesNotBridgeShortRestart() {
+        val runs = chartRuns(listOf(HistorySample.from(row(100)), HistorySample.from(row(102, capture = 2))))
+        assertEquals(2, runs.size)
+    }
+    @Test fun singlePointDomainUsesOneTickWithoutInventedTime() {
+        val chart = HistoryChart(100, 100, emptyList(), listOf(HistorySample.from(row(100))))
+        assertEquals(0.5f, chart.x(100), 0.0001f)
+        assertEquals(listOf(100L), historyTickTimes(chart.start, chart.end))
+    }
+    @Test fun subminuteTicksUseDistinctActualSeconds() {
+        assertEquals(listOf(100L, 112L, 125L), historyTickTimes(100, 125))
+        val labels = historyTickTimes(100, 125).map { historyTime(it, true, TimeZone.getTimeZone("UTC"), "HH:mm:ss") }
+        assertEquals(3, labels.distinct().size)
+        assertEquals(listOf(100L, 101L), historyTickTimes(100, 101))
+    }
+    @Test fun dateRangeIncludesBothDatesOnlyAcrossDays() {
+        val label = { t: Long, p: String -> historyTime(t, true, TimeZone.getTimeZone("UTC"), p) }
+        assertEquals("1月1日 20:20~21:30", historyRange(20 * 3600 + 20 * 60, 21 * 3600 + 30 * 60, label))
+        assertEquals("1月1日 23:59~1月2日 00:01", historyRange(86340, 86460, label))
+    }
+    @Test fun legacyWallClockLabelsAvoidSecondOffset() {
+        assertEquals("1970-01-01 00:00", historyTime(0, true, TimeZone.getTimeZone("Asia/Shanghai"), "yyyy-MM-dd HH:mm"))
+        assertEquals("1970-01-02 01:00", historyTime(17 * 3600, false, TimeZone.getTimeZone("Asia/Shanghai"), "yyyy-MM-dd HH:mm"))
+    }
+    @Test fun inputMutationCannotChangeSnapshot() {
+        val rows = complete()
+        val data = HistorySnapshot.build(rows, 1000)
+        rows.first().batteryPercentage = 1
+        assertEquals(50, data.sessions.single().samples.first().percentage)
     }
     @Test fun zeroAppDenominatorIsUnavailable() {
         assertNull(appUsedPercentage(BatteryStatsReport(duration = 20, averagePower = 2000), ScreenPowerStats()))
         assertEquals(5.0, appUsedPercentage(BatteryStatsReport(duration = 10, averagePower = 2000), ScreenPowerStats(20, 10, 2000))!!, 0.0001)
-    }
-    @Test fun legacyWallClockLabelsAvoidSecondOffset() {
-        val shanghai = TimeZone.getTimeZone("Asia/Shanghai")
-        assertEquals("1970-01-01 00:00", historyTime(0, true, shanghai, "yyyy-MM-dd HH:mm"))
-        assertEquals("1970-01-01 00:00", historyTime(0, true, TimeZone.getTimeZone("UTC"), "yyyy-MM-dd HH:mm"))
-    }
-    @Test fun oldEpochEncodingUsesActualZoneAndCrossesMidnight() {
-        assertEquals("1970-01-02 01:00", historyTime(17 * 3600, false, TimeZone.getTimeZone("Asia/Shanghai"), "yyyy-MM-dd HH:mm"))
-        assertEquals("1970-01-01 17:00", historyTime(17 * 3600, false, TimeZone.getTimeZone("UTC"), "yyyy-MM-dd HH:mm"))
-    }
-    @Test fun inputMutationCannotChangeSnapshot() {
-        val row = row(100)
-        val data = snapshot(row)
-        row.batteryPercentage = 1
-        assertEquals(50, data.sessions.single().samples.single().percentage)
     }
     @Test fun emptySnapshotHasNoSessions() { assertTrue(snapshot().sessions.isEmpty()) }
 }

@@ -28,7 +28,6 @@ import kotlinx.coroutines.withContext
 class HistoryActivity : ComponentActivity() {
     private var state: HistoryLoadState<HistorySnapshot> by mutableStateOf(HistoryLoadState.Loading)
     private var load: Job? = null
-    private var loadedAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,20 +53,16 @@ class HistoryActivity : ComponentActivity() {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Text(if (session.ref.kind == SessionKind.CHARGING) "充电" else "放电",
                                                 fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                            Text("${session.samples.first().percentage}% → ${session.samples.last().percentage}%",
+                                            Text("${session.samples.first().percentage}% → ${session.endpoint.percentage}%",
                                                 fontSize = 16.sp, fontWeight = FontWeight.Bold, color = cumulusColor().blue)
                                         }
-                                        Text("${historyLabel(session.ref.firstTimestamp)} — ${historyLabel(session.ref.lastTimestamp)}",
-                                            fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                                        Text(DurationToText(session.duration), fontSize = 13.sp, color = cumulusColor().blue)
-                                        val status = sessionStatus(session, loadedAt)
-                                        if (status.isNotEmpty()) Text(status, fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
+                                        Text(historyRange(session.ref.firstTimestamp, session.ref.lastTimestamp, ::historyLabel),
+                                            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                                        Text(DurationToText(session.duration), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = cumulusColor().blue)
                                     }
                                 }
                             }
                         }
-                        item { Text("时间来自设备记录，区段由采样推断，并非精确插拔事件。采集缺失或清理可能使记录不完整。",
-                            fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary) }
                     }
                 }
             }
@@ -84,7 +79,6 @@ class HistoryActivity : ComponentActivity() {
             try {
                 val now = GetTimeStamp()
                 val snapshot = withContext(Dispatchers.IO) { loadHistory(applicationContext, now) }
-                loadedAt = now
                 state = HistoryLoadState.Ready(snapshot)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { state = HistoryLoadState.Failed }

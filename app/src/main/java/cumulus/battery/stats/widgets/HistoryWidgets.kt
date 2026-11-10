@@ -32,11 +32,6 @@ sealed interface HistoryLoadState<out T> {
 fun historyLabel(timestamp: Long, pattern: String = "MM-dd HH:mm"): String =
     historyTime(timestamp, Build.VERSION.SDK_INT >= Build.VERSION_CODES.P, TimeZone.getDefault(), pattern)
 
-fun sessionStatus(session: Session, now: Long): String = buildList {
-    if (session.ongoing) add(if (now - session.ref.lastTimestamp <= HISTORY_GAP_SECONDS) "进行中 · 截至末次采样" else "结束未确认")
-    if (session.incomplete) add("记录不完整")
-}.joinToString(" · ")
-
 @Composable
 fun HistoryPage(title: String, onBack: () -> Unit, loadingMessage: String? = null, content: LazyListScope.() -> Unit) {
     CumulusTheme {

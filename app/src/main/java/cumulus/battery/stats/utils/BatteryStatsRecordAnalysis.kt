@@ -67,7 +67,8 @@ class BatteryStatsRecordAnalysis private constructor(
     private val records: List<BatteryStatsItem>,
     private val dischargingRecords: List<BatteryStatsItem>,
     private val chargingRecords: List<BatteryStatsItem>,
-    private val historical: Boolean
+    private val historical: Boolean,
+    private val endpointTimestamp: Long? = null
 ) {
     constructor(records: List<BatteryStatsItem>) : this(records, emptyList(), emptyList(), false)
 
@@ -76,12 +77,15 @@ class BatteryStatsRecordAnalysis private constructor(
 
     companion object {
         fun forSession(session: Session, healthRecords: List<BatteryStatsItem>): BatteryStatsRecordAnalysis {
-            val selected = session.samples.map { it.toRecord() }
+            val endpoint = session.samples.last().toRecord().copy(
+                timestamp = session.endpoint.timestamp, batteryPercentage = session.endpoint.percentage)
+            val selected = session.samples.map { it.toRecord() } + endpoint
             return BatteryStatsRecordAnalysis(
                 healthRecords,
                 if (session.ref.kind == SessionKind.DISCHARGING) selected else emptyList(),
                 if (session.ref.kind == SessionKind.CHARGING) selected else emptyList(),
-                true
+                true,
+                session.endpoint.timestamp
             )
         }
     }
@@ -133,7 +137,8 @@ class BatteryStatsRecordAnalysis private constructor(
         records: List<BatteryStatsItem>,
         useElapsedDuration: Boolean = false
     ): BatteryStatsReport? {
-        if (records.size > 10) {
+        val includesEndpoint = endpointTimestamp != null && records.lastOrNull()?.timestamp == endpointTimestamp
+        if (records.size - (if (includesEndpoint) 1 else 0) > 10) {
             val statsReport = BatteryStatsReport()
 
             val timestampList: MutableList<Long> = mutableListOf()
@@ -163,9 +168,11 @@ class BatteryStatsRecordAnalysis private constructor(
             }
 
             statsReport.percentageDifference = percentageList.max() - percentageList.min()
-            statsReport.averagePower = powerList.average().toInt()
+            val measuredPower = if (includesEndpoint) powerList.dropLast(1) else powerList
+            val measuredTemperature = if (includesEndpoint) temperatureList.dropLast(1) else temperatureList
+            statsReport.averagePower = measuredPower.average().toInt()
             statsReport.maxPower = powerList.max()
-            statsReport.averageTemperature = temperatureList.average().toInt()
+            statsReport.averageTemperature = measuredTemperature.average().toInt()
             statsReport.maxTemperature = temperatureList.max()
 
             val percentageDataPoints: DataPointMutableList = mutableListOf()
@@ -174,8 +181,12 @@ class BatteryStatsRecordAnalysis private constructor(
             var durationSinceStart = 0L
             for (i in 1 until timestampList.size) {
                 val intervalDuration = timestampList[i] - timestampList[i - 1]
+                if (historical && intervalDuration > HISTORY_GAP_SECONDS) {
+                    continue
+                }
                 if (useElapsedDuration && intervalDuration > 0L) {
-                    durationSinceStart = timestampList[i] - timestampList.first()
+                    durationSinceStart = if (historical) durationSinceStart + intervalDuration
+                        else timestampList[i] - timestampList.first()
                 } else if (!useElapsedDuration && intervalDuration in 0L until 5L) {
                     durationSinceStart += intervalDuration
                 } else {
@@ -276,7 +287,7 @@ class BatteryStatsRecordAnalysis private constructor(
         var totalPower = 0.0
         var recordNum = 0
         for (record in selectedDischargingRecords) {
-            if (record.packageName != "standby" && record.batteryPower < 0) {
+            if (record.timestamp != endpointTimestamp && record.packageName != "standby" && record.batteryPower < 0) {
                 totalPower += -record.batteryPower.toDouble()
                 recordNum++
             }

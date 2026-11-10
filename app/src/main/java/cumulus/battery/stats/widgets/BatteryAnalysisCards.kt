@@ -556,7 +556,7 @@ fun AppDetailsBar(app: AppDisplay, batteryStatsReport: BatteryStatsReport, scree
                         Text(
                             text = DurationToText(batteryStatsReport.duration),
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Bold,
                             color = cumulusColor().blue,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

@@ -5,6 +5,10 @@ import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.core.content.ContextCompat
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -49,6 +53,18 @@ class BackgroundService : AccessibilityService() {
     @Volatile
     private var lastForegroundPkgName: String? = null
 
+    private var receiverRegistered = false
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val event = when (intent?.action) {
+                Intent.ACTION_POWER_CONNECTED -> 1
+                Intent.ACTION_POWER_DISCONNECTED -> 2
+                else -> return
+            }
+            addRecordItem(event)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         serviceCreated = true
@@ -59,8 +75,16 @@ class BackgroundService : AccessibilityService() {
 
         BatteryStatsProvider.init(applicationContext)
         BatteryStatsRecorder.init(applicationContext)
+        BatteryStatsRecorder.startCapture()
         BatteryStatsRecorder.optimize()
 
+        if (!receiverRegistered) {
+            ContextCompat.registerReceiver(this, powerReceiver, IntentFilter().apply {
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+            }, ContextCompat.RECEIVER_EXPORTED)
+            receiverRegistered = true
+        }
         updateScreenState()
         restartTimer()
     }
@@ -70,6 +94,8 @@ class BackgroundService : AccessibilityService() {
     override fun onDestroy() {
         serviceCreated = false
         stopTimer()
+        if (receiverRegistered) unregisterReceiver(powerReceiver)
+        receiverRegistered = false
         super.onDestroy()
     }
 
@@ -85,22 +111,22 @@ class BackgroundService : AccessibilityService() {
         }
     }
 
-    private fun addRecordItem() {
-        val now = GetTimeStamp()
+    @Synchronized
+    private fun addRecordItem(powerEvent: Int = 0, now: Long = GetTimeStamp()) {
         val screenOnBefore = updateScreenState()
         val charging = isCharging()
         timerIdle = !screenOnBefore && !charging
 
-        if (shouldSkipUnstableScreenOffSample(screenOnBefore)) {
+        if (powerEvent == 0 && shouldSkipUnstableScreenOffSample(screenOnBefore)) {
             return
         }
-        if (timerIdle && now - lastScreenOffRecordTimestamp < RECORD_INTERVAL_SCREEN_OFF_SECONDS) {
+        if (powerEvent == 0 && timerIdle && now - lastScreenOffRecordTimestamp < RECORD_INTERVAL_SCREEN_OFF_SECONDS) {
             return
         }
 
         val keyguardLockedBefore = isKeyguardLocked()
         val foregroundPkgName = if (screenOnBefore && !keyguardLockedBefore) {
-            getForegroundAppPackageName()
+            if (powerEvent == 0) getForegroundAppPackageName() else lastForegroundPkgName ?: "other"
         } else {
             "other"
         }
@@ -127,11 +153,11 @@ class BackgroundService : AccessibilityService() {
         val batteryPower = batteryVoltage *
                 BatteryStatsProvider.getBatteryCurrent(context) / 1000
         val screenOnAfter = updateScreenState()
-        if (screenOnAfter != screenOnBefore) {
+        if (powerEvent == 0 && screenOnAfter != screenOnBefore) {
             timerIdle = !screenOnAfter && !isCharging()
             return
         }
-        if (shouldSkipUnstableScreenOffSample(screenOnAfter)) {
+        if (powerEvent == 0 && shouldSkipUnstableScreenOffSample(screenOnAfter)) {
             return
         }
         timerIdle = !screenOnAfter && !isCharging()
@@ -149,9 +175,30 @@ class BackgroundService : AccessibilityService() {
             batteryStatus,
             batteryPercentage,
             batteryPower,
-            batteryTemperature
+            batteryTemperature,
+            activeNetworkType(),
+            when (powerEvent) {
+                1 -> 1
+                2 -> 0
+                else -> batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.let {
+                    if (it < 0) -1 else if (it == 0) 0 else 1
+                } ?: -1
+            },
+            powerEvent,
+            now
         )
     }
+
+    private fun activeNetworkType(): Int = try {
+        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+        when {
+            caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> 0
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 1
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 2
+            else -> 0
+        }
+    } catch (_: Exception) { 0 }
 
     private fun getBatteryChangedIntent(context: Context): Intent? {
         return try {

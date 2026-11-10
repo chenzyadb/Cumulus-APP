@@ -2,11 +2,12 @@ package cumulus.battery.stats.utils
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 class BatteryDataSQLHelper(context: Context) :
-    SQLiteOpenHelper(context, "battery_data.db", null, 1) {
+    SQLiteOpenHelper(context, "battery_data.db", null, 2) {
 
     private val tableName = "BatteryData"
 
@@ -17,8 +18,15 @@ class BatteryDataSQLHelper(context: Context) :
     }
 
     override fun onUpgrade(dataBase: SQLiteDatabase?, oldVersion: Int, newVersion: Int) {
-        if (dataBase != null) {
-            createTable(dataBase)
+        if (dataBase == null) return
+        val exists = dataBase.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+            arrayOf(tableName)).use { it.moveToFirst() }
+        if (!exists) { createTable(dataBase); return }
+        val columns = dataBase.rawQuery("PRAGMA table_info($tableName)", null).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
+        }
+        for ((name, default) in mapOf("networkType" to 0, "powerConnected" to -1, "powerEvent" to 0, "captureId" to 0)) {
+            if (name !in columns) dataBase.execSQL("ALTER TABLE $tableName ADD COLUMN $name INTEGER NOT NULL DEFAULT $default")
         }
     }
 
@@ -30,7 +38,11 @@ class BatteryDataSQLHelper(context: Context) :
                 batteryStatus INTEGER NOT NULL,
                 batteryPercentage INTEGER NOT NULL,
                 batteryPower INTEGER NOT NULL,
-                batteryTemperature INTEGER NOT NULL
+                batteryTemperature INTEGER NOT NULL,
+                networkType INTEGER NOT NULL DEFAULT 0,
+                powerConnected INTEGER NOT NULL DEFAULT -1,
+                powerEvent INTEGER NOT NULL DEFAULT 0,
+                captureId INTEGER NOT NULL DEFAULT 0
             )
         """.trimIndent()
 
@@ -54,11 +66,17 @@ class BatteryDataSQLHelper(context: Context) :
         }
     }
 
+    @Synchronized
     fun insert(item: BatteryStatsItem) {
         val dataBase = writableDatabase
         createTable(dataBase)
 
         try {
+            val existing = dataBase.query(tableName, arrayOf("powerEvent"), "timestamp = ?",
+                arrayOf(item.timestamp.toString()), null, null, null).use {
+                if (it.moveToFirst()) it.getInt(0) else 0
+            }
+            if (existing != 0 && item.powerEvent == 0) return
             val contentValues = ContentValues()
             contentValues.apply {
                 put("timestamp", item.timestamp)
@@ -67,6 +85,10 @@ class BatteryDataSQLHelper(context: Context) :
                 put("batteryPercentage", item.batteryPercentage)
                 put("batteryPower", item.batteryPower)
                 put("batteryTemperature", item.batteryTemperature)
+                put("networkType", item.networkType)
+                put("powerConnected", item.powerConnected)
+                put("powerEvent", item.powerEvent)
+                put("captureId", item.captureId)
             }
             dataBase.insertWithOnConflict(
                 tableName,
@@ -92,17 +114,7 @@ class BatteryDataSQLHelper(context: Context) :
                 "timestamp ASC"
             ).use { cursor ->
                 while (cursor.moveToNext()) {
-                    val item = BatteryStatsItem()
-                    item.timestamp = cursor.getLong(cursor.getColumnIndexOrThrow("timestamp"))
-                    item.packageName = cursor.getString(cursor.getColumnIndexOrThrow("packageName"))
-                    item.batteryStatus =
-                        cursor.getInt(cursor.getColumnIndexOrThrow("batteryStatus"))
-                    item.batteryPercentage =
-                        cursor.getInt(cursor.getColumnIndexOrThrow("batteryPercentage"))
-                    item.batteryPower =
-                        cursor.getInt(cursor.getColumnIndexOrThrow("batteryPower"))
-                    item.batteryTemperature =
-                        cursor.getInt(cursor.getColumnIndexOrThrow("batteryTemperature"))
+                    val item = cursor.toRecord()
                     records.add(item)
                 }
             }
@@ -126,17 +138,7 @@ class BatteryDataSQLHelper(context: Context) :
                 "1"
             ).use { cursor ->
                 if (cursor.moveToFirst()) {
-                    val item = BatteryStatsItem()
-                    item.timestamp = cursor.getLong(cursor.getColumnIndexOrThrow("timestamp"))
-                    item.packageName = cursor.getString(cursor.getColumnIndexOrThrow("packageName"))
-                    item.batteryStatus =
-                        cursor.getInt(cursor.getColumnIndexOrThrow("batteryStatus"))
-                    item.batteryPercentage =
-                        cursor.getInt(cursor.getColumnIndexOrThrow("batteryPercentage"))
-                    item.batteryPower =
-                        cursor.getInt(cursor.getColumnIndexOrThrow("batteryPower"))
-                    item.batteryTemperature =
-                        cursor.getInt(cursor.getColumnIndexOrThrow("batteryTemperature"))
+                    val item = cursor.toRecord()
                     return item
                 }
             }
@@ -158,15 +160,7 @@ class BatteryDataSQLHelper(context: Context) :
             database.query(tableName, null, "timestamp >= ? AND timestamp <= ?",
                 arrayOf((now - HISTORY_WINDOW_SECONDS).toString(), now.toString()),
                 null, null, "timestamp ASC").use { cursor ->
-                val timestamp = cursor.getColumnIndexOrThrow("timestamp")
-                val packageName = cursor.getColumnIndexOrThrow("packageName")
-                val status = cursor.getColumnIndexOrThrow("batteryStatus")
-                val percentage = cursor.getColumnIndexOrThrow("batteryPercentage")
-                val power = cursor.getColumnIndexOrThrow("batteryPower")
-                val temperature = cursor.getColumnIndexOrThrow("batteryTemperature")
-                while (cursor.moveToNext()) records.add(BatteryStatsItem(cursor.getLong(timestamp),
-                    cursor.getString(packageName), cursor.getInt(status), cursor.getInt(percentage),
-                    cursor.getInt(power), cursor.getInt(temperature)))
+                while (cursor.moveToNext()) records.add(cursor.toRecord())
             }
             database.setTransactionSuccessful()
             return records
@@ -177,9 +171,17 @@ class BatteryDataSQLHelper(context: Context) :
 
     fun deleteAll() {
         try {
-            writableDatabase.execSQL("DROP TABLE IF EXISTS ${tableName}")
+            writableDatabase.delete(tableName, null, null)
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 }
+
+private fun Cursor.toRecord() = BatteryStatsItem(
+    getLong(getColumnIndexOrThrow("timestamp")), getString(getColumnIndexOrThrow("packageName")),
+    getInt(getColumnIndexOrThrow("batteryStatus")), getInt(getColumnIndexOrThrow("batteryPercentage")),
+    getInt(getColumnIndexOrThrow("batteryPower")), getInt(getColumnIndexOrThrow("batteryTemperature")),
+    getInt(getColumnIndexOrThrow("networkType")), getInt(getColumnIndexOrThrow("powerConnected")),
+    getInt(getColumnIndexOrThrow("powerEvent")), getLong(getColumnIndexOrThrow("captureId"))
+)

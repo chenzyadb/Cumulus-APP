@@ -1,33 +1,41 @@
-# Accepted history architecture
+# Completed power-session history
 
-Base is candidate A, score 9/10. Candidate B scored 8/10. Cross-judge gpt-6.1-terra and root agree on a pure selected-session model plus shared presentation and independent history hosts. Both candidates converge on rejecting historical-mode flags scattered through the old Activities.
+`HistorySnapshot.build` copies immutable samples from the retained seven-day window. A session starts at an actual power-connected or power-disconnected broadcast. The next opposite broadcast completes that session. Only completed sessions appear in history. Battery FULL and NOT_CHARGING do not create physical power boundaries.
 
-Caller flow: load bounded seven-day snapshot on IO; list sessions; navigate using serializable ref; reload exact content and predecessor evidence; resolve or show unavailable; compute all modules from selected frozen range with health inputs no later than its end. Never fallback to latest or nearest timestamp.
+A snapshot without an event cannot prove a start or an end. Unknown physical power, an unobserved power reversal, or a changed capture ID invalidates the candidate. A sampling gap alone does not complete a session. Within one capture, a later actual opposite event can complete a session across a gap, while chart paths and observed statistics exclude the missing interval.
 
-Grafts from B: handle FULL as charging hold for power interpretation; keep separate missing-gap and health-integration policies; unsupported old timestamp provenance remains explicit; no current-device metadata mislabeled historical. Existing interval constants are 2 seconds active and 10 seconds screen-off idle. Conservative long-gap splitting must be named, tested and marked incomplete, not called a real plug event.
+## Collection and storage
 
-Simplifications: no session table, archive, deletion generation, network fields, general repository framework or new chart library. Reuse BatteryStatsItem directly if practical. No debug Activity or exported fixture API is needed. Root has verified external SQLite fixture injection by adb push + run-as copy and SHA-256 round trip. Both shell-stream and exec-in piped writes truncated on this host; those rejected approaches are not used.
+`BackgroundService` registers for protected system power broadcasts after recorder initialization. Broadcast samples bypass screen-settle and idle throttles. Their timestamps are captured before waiting for the sampling lock. Regular samples retain the existing two-second active and ten-second idle intervals. Sticky battery state is a snapshot, never an event.
 
-A ref freezes the observed prefix. Reopening the list yields an updated ongoing ref; explicit refresh may validate the old prefix then extend only the same session. The UI need not continuously update completed details. Changed/deleted content must return unavailable. Byte-identical reconstruction cannot be distinguished without persistent identity; do not claim permanent archival IDs.
+`BatteryStatsRecorder` captures each immutable write request before placing it on one executor. Its general initialization does not change the capture ID. Only service connection starts a capture. Opening the main Activity or the floating monitor therefore leaves the active session intact.
 
-Time remains in the existing stored clock domain. API>=28 writer encodes local wall time as UTC. New historical labels decode those values as UTC wall time to avoid double offsets; API<28 uses actual epoch. Do not migrate or change the writer globally. Test both modes and disclose timezone-change ambiguity.
+Database version 2 adds four columns with conditional `ALTER TABLE` statements. `networkType` defaults to 0, `powerConnected` to -1, `powerEvent` to 0, and `captureId` to 0. Existing raw samples remain unchanged. A version-1 database whose table was previously dropped creates the complete version-2 table on upgrade. Clearing history now deletes rows while retaining the schema.
 
-Contract and exact types may be simplified by the owner without weakening identity, range, errors, as-of or seven-day constraints. Record material deviations with evidence. Root owns emulator; owner must not drive it.
+Network values are 0 for unknown, 1 for WLAN, and 2 for cellular. Power states are -1 for unknown, 0 for disconnected, and 1 for connected. Events are 0 for no event, 1 for actual connection, and 2 for actual disconnection. Old status-only samples cannot prove completed sessions or network types.
 
-## Implementation reconciliation
+Network capture uses the active network and its capabilities with `ACCESS_NETWORK_STATE`. A VPN-only or ambiguous active transport remains unknown. Cellular does not identify a mobile generation. No phone-state permission is needed.
 
-`HistorySnapshot.build` owns seven-day segmentation. Immutable `HistorySample` rows are copied from the existing mutable SQLite records. `SessionRef` is a serializable frozen range with SHA-256 over every row field and immediate preceding/following boundary evidence. `resolve` returns null on changes; the hosts show unavailable and never select latest. An ongoing reference accepts only an unchanged prefix. It does not grow implicitly.
+The existing second-resolution timestamp remains the primary key. A regular same-second sample cannot replace an event row. Two opposite events inside the same second can still replace each other. This storage limit can omit a very short session. The model does not invent a duration or a missing boundary.
 
-`BatteryStatsRecordAnalysis.forSession` supplies the selected samples and health rows through the selected end to the existing formulas. Existing latest-screen APIs retain their policy. The confirmed latest discharge off-by-one was fixed after a failing regression. FULL contributes charging-side nonnegative power rather than discharge power. Health integration splits its own charging runs at gaps; its integration cap and history's segmentation threshold remain separately named policies.
+## Selection and analysis
 
-History gaps greater than 120 seconds split records. BackgroundService uses 2 seconds while active and 10 seconds while idle. Thus this policy tolerates up to 12 missed idle samples, or 60 active samples. It is a conservative missing-data boundary, not an unplug event. UNKNOWN also splits and is not shown as a fabricated session. The first retained segment is incomplete because its earlier boundary cannot be proven inside the explicit window.
+`SessionRef` freezes the actual start, end, sample content, capture ID, and endpoint evidence with SHA-256 digests. `resolve` requires an exact current reference. Changed or expired records show unavailable and never fall back to a nearby or current session.
 
-History chart context extends at most one quarter of the selected span on each side, capped at one hour, with a one-second minimum. Only actual nearby samples are included. A point-only domain expands for layout. Context and selection share a relative Long-to-Double-to-Float X projection and fixed 0..100 Y. Runs split before extrema-preserving reduction. Paths are cached at draw size and colors; no query or selection occurs during composition.
+The ending event belongs to the next physical power state. The previous session reads only its timestamp and battery percentage as its endpoint. Selected analysis copies the previous sample's package, power, temperature, and status to that endpoint for interval calculations. Power and temperature averages, screen averages, and application sample-count thresholds exclude the copied endpoint. Health calculations use raw samples no later than the selected end.
 
-`HistoryActivity` and `HistoryDetailActivity` use lifecycle-bound IO loads on start and cancel their jobs on stop. A single SQLite read transaction supplies one bounded snapshot. Read failures remain failures; a dropped history table is empty. Returning to an already-open detail revalidates its original Intent reference. The detail does not replace an expired record with another one. One LazyColumn owns all detail scrolling and expandable app rows.
+History interval statistics exclude gaps over 120 seconds. The main battery chart splits paths at gaps and capture changes, and preserves every network boundary before extrema reduction. The charging power and temperature chart is omitted when its shared renderer would connect a missing interval.
 
-`BatteryAnalysisCards` contains the extracted six-stat charging card, screen statistics, power/temperature chart and expandable app row; both old Activities and history use them. The shared health card uses the same report and now makes insufficient samples and current device metadata explicit. Uninstalled applications use package names and a default icon. App percentages with a zero denominator are unavailable.
+## Presentation
 
-The two storage clock encodings remain unchanged. New history labels decode Android 28+ timestamps as UTC wall time and earlier timestamps as real epochs in the device zone. This avoids double-offsetting old wall-clock records. Rows do not contain timezone or platform provenance, so timezone changes and upgrades cannot be reconstructed reliably.
+History reuses the shared cards and one scrolling detail layout. Discharge battery paths and fills use blue for WLAN, green for cellular, and a neutral color for unknown transport. Charging paths remain green. Selected endpoints retain circular markers. Tick labels use actual timestamps, include seconds for short ranges, and use one tick for a single-point domain without expanding time.
 
-No new database schema, chart library, navigation framework, debug import surface, network data, archive, filters or notification feature was added.
+Both detail pages use the homepage battery typography for the 40sp bold blue headline, 14sp bold primary endpoint levels, and a 13sp bold secondary date range. Duration values are bold, including values below one minute. Error and unavailable states remain visible.
+
+The existing timestamp encoding is unchanged. Android 28 and newer stores local wall time as UTC values, which history decodes as UTC wall time. Earlier Android versions store real epochs and use the device zone. Rows have no timezone provenance, so old timezone changes cannot be reconstructed.
+
+## Verification and limits
+
+The local regression suite covers event-only completion, FULL, unknown power, capture changes, retention, reference identity, endpoint statistics, network-switch reduction, and time labels. Run `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` for the source checks. The final revision has 29 unit tests; its final build and emulator checks are recorded by the coordinating task.
+
+The banking warning has no verified cause in this revision. Accessibility flags, accessibility configuration, package identity, signing setup, overlay APIs, and screen APIs are unchanged. Only the sampling path adds power-event and active-network capture.

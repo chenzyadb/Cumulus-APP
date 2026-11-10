@@ -53,47 +53,42 @@ class HistoryDetailActivity : ComponentActivity() {
                         val session = detail.session
                         item {
                             HistoryCard {
-                                Text("${session.samples.first().percentage}% → ${session.samples.last().percentage}%",
-                                    fontSize = 16.sp, color = cumulusColor().blue, fontWeight = FontWeight.Medium)
-                                val change = session.samples.last().percentage - session.samples.first().percentage
+                                Text("${session.samples.first().percentage}% → ${session.endpoint.percentage}%",
+                                    fontSize = 14.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                val change = session.endpoint.percentage - session.samples.first().percentage
                                 val headline = when {
-                                    session.ref.kind == SessionKind.CHARGING && change >= 0 -> "充入了 $change% 的电量"
-                                    session.ref.kind == SessionKind.CHARGING -> "电量回落了 ${-change}%"
-                                    change <= 0 -> "使用了 ${-change}% 的电量"
-                                    else -> "电量回升了 $change%"
+                                    session.ref.kind == SessionKind.CHARGING && change >= 0 -> "充入了${change}%的电量"
+                                    session.ref.kind == SessionKind.CHARGING -> "电量回落了${-change}%"
+                                    change <= 0 -> "使用了${-change}%的电量"
+                                    else -> "电量回升了${change}%"
                                 }
-                                Text(headline, fontSize = 25.sp, fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.primary)
-                                Text("${historyLabel(session.ref.firstTimestamp)} — ${historyLabel(session.ref.lastTimestamp)}",
-                                    fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary)
-                                val status = sessionStatus(session, detail.loadedAt)
-                                if (status.isNotEmpty()) Text(status, fontSize = 12.sp, color = cumulusColor().purple)
+                                Text(headline, fontSize = 40.sp, fontWeight = FontWeight.Bold, color = cumulusColor().blue)
+                                Text(historyRange(session.ref.firstTimestamp, session.ref.lastTimestamp, ::historyLabel),
+                                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
                         item { HistoryBatteryChart(detail.chart, session.ref.kind, session.duration) }
-                        if (session.ref.sampleCount < 2) item { HistoryMessage("只有一条采样，暂不能计算时长与变化。") }
                         when (val analysis = detail.analysis) {
                             is HistoryAnalysis.Charging -> {
                                 if (session.ref.sampleCount > 10) {
                                     item { ChargingBasicInfoBar(analysis.report.chargingStats) }
-                                    item { ChargingPowerTemperatureChart(analysis.report.chargingStats) }
-                                } else item { HistoryMessage("充电样本不足，已保留起止电量与采样时间，暂无功率和温度统计。") }
+                                    if (session.samples.zipWithNext().all { (a, b) -> b.timestamp - a.timestamp <= HISTORY_GAP_SECONDS }) {
+                                        item { ChargingPowerTemperatureChart(analysis.report.chargingStats) }
+                                    }
+                                } else item { HistoryMessage("暂无统计数据") }
                                 item { BatteryHealthBar(analysis.report.batteryHealth, detail.device,
                                     historyLabel(session.ref.lastTimestamp)) }
                             }
                             is HistoryAnalysis.Discharging -> {
                                 if (session.ref.sampleCount >= 2) item { PowerConsumptionBasicInfoBar(analysis.report) }
                                 item { HistorySectionTitle("应用使用详情") }
-                                item { Text("按前台应用对应的整机功率估算，非应用独占耗电；亮熄屏时长由采样推断。",
-                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary) }
                                 val apps = analysis.report.appStats.entries.sortedByDescending { it.value.averagePower.toLong() * it.value.duration }
-                                if (apps.isEmpty()) item { HistoryMessage("暂无有效应用样本，电量记录仍可查看。") }
+                                if (apps.isEmpty()) item { HistoryMessage("暂无有效应用样本") }
                                 items(apps, key = { it.key }) { entry ->
                                     AppDetailsBar(analysis.apps.getValue(entry.key), entry.value, analysis.report.screenOn)
                                 }
                             }
                         }
-                        item { Text("统计仅覆盖所选记录的首末采样。缺失时间不能还原。时间按设备原始记录显示，跨时区的旧数据可能有歧义。",
-                            fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary) }
                     }
                 }
             }
