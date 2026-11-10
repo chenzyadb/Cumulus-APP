@@ -33,10 +33,11 @@ class HistoryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            HistoryPage("历史记录", { finish() }) {
+            HistoryPage("历史记录", { finish() },
+                loadingMessage = if (state is HistoryLoadState.Loading) "正在读取历史记录…" else null) {
                 item { Text("仅显示当前保留的七天采样", fontSize = 14.sp, color = MaterialTheme.colorScheme.secondary) }
                 when (val value = state) {
-                    HistoryLoadState.Loading -> item { HistoryMessage("正在读取历史记录…") }
+                    HistoryLoadState.Loading -> Unit
                     HistoryLoadState.Failed -> item { HistoryMessage("历史记录读取失败", "重试", ::reload) }
                     HistoryLoadState.Unavailable -> Unit
                     is HistoryLoadState.Ready -> {

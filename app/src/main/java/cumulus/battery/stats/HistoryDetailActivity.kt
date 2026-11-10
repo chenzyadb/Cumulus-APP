@@ -40,9 +40,10 @@ class HistoryDetailActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            HistoryPage(if (ref?.kind == SessionKind.CHARGING) "充电详情" else "放电详情", { finish() }) {
+            HistoryPage(if (ref?.kind == SessionKind.CHARGING) "充电详情" else "放电详情", { finish() },
+                loadingMessage = if (state is HistoryLoadState.Loading) "正在读取所选记录…" else null) {
                 when (val value = state) {
-                    HistoryLoadState.Loading -> item { HistoryMessage("正在读取所选记录…") }
+                    HistoryLoadState.Loading -> Unit
                     HistoryLoadState.Failed -> item { HistoryMessage("记录读取失败", "重试", ::reload) }
                     HistoryLoadState.Unavailable -> item {
                         HistoryMessage("这条记录已变化或不可用，可能已被清理。请返回历史列表重新选择。", "返回历史记录", ::finish)
@@ -106,7 +107,7 @@ class HistoryDetailActivity : ComponentActivity() {
         load?.cancel()
         val selected = ref
         if (selected == null) { state = HistoryLoadState.Unavailable; return }
-        state = HistoryLoadState.Loading
+        if (state !is HistoryLoadState.Ready) state = HistoryLoadState.Loading
         load = lifecycleScope.launch {
             try {
                 val detail = withContext(Dispatchers.IO) { loadHistoryDetail(applicationContext, selected, GetTimeStamp()) }

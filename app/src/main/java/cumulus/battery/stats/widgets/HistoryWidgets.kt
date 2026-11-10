@@ -38,7 +38,7 @@ fun sessionStatus(session: Session, now: Long): String = buildList {
 }.joinToString(" · ")
 
 @Composable
-fun HistoryPage(title: String, onBack: () -> Unit, content: LazyListScope.() -> Unit) {
+fun HistoryPage(title: String, onBack: () -> Unit, loadingMessage: String? = null, content: LazyListScope.() -> Unit) {
     CumulusTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Scaffold(topBar = {
@@ -51,9 +51,15 @@ fun HistoryPage(title: String, onBack: () -> Unit, content: LazyListScope.() -> 
                         fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 }
             }) { padding ->
-                LazyColumn(Modifier.fillMaxSize().padding(padding), state = rememberLazyListState(),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+                if (loadingMessage != null) {
+                    Column(Modifier.fillMaxSize().padding(padding).padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
+                        HistoryMessage(loadingMessage)
+                    }
+                } else {
+                    LazyColumn(Modifier.fillMaxSize().padding(padding), state = rememberLazyListState(),
+                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+                }
             }
         }
     }
