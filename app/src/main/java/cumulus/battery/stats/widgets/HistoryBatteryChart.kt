@@ -75,7 +75,7 @@ fun HistoryBatteryChart(chart: HistoryChart, kind: SessionKind, duration: Long) 
                     val line = smoothChartPath(points)
                     val firstX = points.first().x
                     val lastX = points.last().x
-                    val fill = if (lastX - firstX >= 2.dp.toPx()) chartFillPath(line, firstX, lastX, bottom) else null
+                    val fill = if (lastX - firstX >= 12.dp.toPx()) chartFillPath(line, firstX, lastX, bottom) else null
                     Triple(networkColor(HistoryNetwork.fromCode(samples.first().networkType)), line, fill)
                 }
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
