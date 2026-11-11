@@ -195,15 +195,16 @@ class BackgroundService : AccessibilityService() {
         val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val caps = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
         caps?.let {
+            val wifiAware = Build.VERSION.SDK_INT >= 26 && it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI_AWARE)
+            val lowpan = Build.VERSION.SDK_INT >= 27 && it.hasTransport(NetworkCapabilities.TRANSPORT_LOWPAN)
+            val usb = Build.VERSION.SDK_INT >= 31 && it.hasTransport(NetworkCapabilities.TRANSPORT_USB)
+            val thread = Build.VERSION.SDK_INT >= 34 && it.hasTransport(NetworkCapabilities.TRANSPORT_THREAD)
             HistoryNetwork.fromTransports(
                 wifi = it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
                 cellular = it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
-                other = it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                    it.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) ||
-                    (Build.VERSION.SDK_INT >= 26 && it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI_AWARE)) ||
-                    (Build.VERSION.SDK_INT >= 27 && it.hasTransport(NetworkCapabilities.TRANSPORT_LOWPAN)) ||
-                    (Build.VERSION.SDK_INT >= 31 && it.hasTransport(NetworkCapabilities.TRANSPORT_USB)) ||
-                    (Build.VERSION.SDK_INT >= 34 && it.hasTransport(NetworkCapabilities.TRANSPORT_THREAD))
+                other = wifiAware || lowpan || usb || thread ||
+                    it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    it.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)
             )
         }?.code ?: HistoryNetwork.UNKNOWN.code
     } catch (_: Exception) { HistoryNetwork.UNKNOWN.code }
