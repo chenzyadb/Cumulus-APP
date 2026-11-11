@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -88,16 +89,26 @@ fun HistoryHeadline(text: String) {
         val measurer = rememberTextMeasurer()
         val style = LocalTextStyle.current.copy(fontWeight = FontWeight.Bold)
         val available = with(LocalDensity.current) { maxWidth.roundToPx() }
-        val textWithMargin = text + "电"
-        var low = 4
-        var high = 160
-        while (low < high) {
-            val size = (low + high + 1) / 2
-            val width = measurer.measure(textWithMargin, style.copy(fontSize = (size / 4f).sp),
-                softWrap = false, maxLines = 1).size.width
-            if (width <= available) low = size else high = size - 1
+        val fontSize = remember(measurer, style, available) {
+            val widestPercentage = (0..100).maxBy { percentage ->
+                measurer.measure("$percentage%", style.copy(fontSize = 40.sp),
+                    softWrap = false, maxLines = 1).size.width
+            }
+            val samples = listOf("充入了$widestPercentage%的电量", "使用了$widestPercentage%的电量",
+                "电量回落了$widestPercentage%", "电量回升了$widestPercentage%")
+            var low = 4
+            var high = 160
+            while (low < high) {
+                val size = (low + high + 1) / 2
+                val width = samples.maxOf { sample ->
+                    measurer.measure(sample + "电", style.copy(fontSize = (size / 4f).sp),
+                        softWrap = false, maxLines = 1).size.width
+                }
+                if (width <= available) low = size else high = size - 1
+            }
+            (low / 4f).sp
         }
-        Text(text, style = style, fontSize = (low / 4f).sp, maxLines = 1, softWrap = false,
+        Text(text, style = style, fontSize = fontSize, maxLines = 1, softWrap = false,
             color = cumulusColor().blue)
     }
 }

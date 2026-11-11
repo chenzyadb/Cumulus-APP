@@ -44,22 +44,6 @@ fun HistoryBatteryChart(chart: HistoryChart, kind: SessionKind, duration: Long) 
             fontSize = 12.sp, color = secondary)
         Text(DurationToText(duration), fontSize = 24.sp, fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary)
-        if (kind == SessionKind.DISCHARGING && chart.networks.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (type in chart.networks) {
-                    val label = when (type) {
-                        HistoryNetwork.WLAN -> "WLAN"
-                        HistoryNetwork.CELLULAR -> "蜂窝网络"
-                        HistoryNetwork.UNKNOWN -> "未知"
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Spacer(Modifier.size(6.dp).background(networkColor(type), CircleShape))
-                        Text(label, fontSize = 11.sp, color = secondary)
-                    }
-                }
-            }
-        }
         Spacer(Modifier.padding(top = 12.dp).fillMaxWidth().height(180.dp)
             .semantics { contentDescription = "电量曲线，纵轴0至100%" }
             .drawWithCache {
@@ -113,5 +97,21 @@ fun HistoryBatteryChart(chart: HistoryChart, kind: SessionKind, duration: Long) 
                     }
                 }
             })
+        if (kind == SessionKind.DISCHARGING && chart.networks.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (type in chart.networks) {
+                    val label = when (type) {
+                        HistoryNetwork.WLAN -> "WLAN"
+                        HistoryNetwork.CELLULAR -> "蜂窝网络"
+                        HistoryNetwork.UNKNOWN -> "未知"
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Spacer(Modifier.size(6.dp).background(networkColor(type), CircleShape))
+                        Text(label, fontSize = 11.sp, color = secondary)
+                    }
+                }
+            }
+        }
     }
 }
