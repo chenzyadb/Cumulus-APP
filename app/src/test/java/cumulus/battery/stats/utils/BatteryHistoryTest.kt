@@ -116,6 +116,65 @@ class BatteryHistoryTest {
         assertTrue(chart.selectedRuns.flatten().any { it.timestamp == 2102L })
         assertTrue(chart.selectedRuns.flatten().size < rows.size)
     }
+    @Test fun listHidesOnlySubminuteSessionsWithEqualEndpointLevels() {
+        for (duration in listOf(59L, 60L)) {
+            for (endLevel in listOf(49, 50)) {
+                val data = snapshot(row(100, event = 2), row(100 + duration, 1, 1, percentage = endLevel))
+                val session = data.sessions.single()
+                assertEquals(duration >= 60 || endLevel != 50, session.visibleInHistory)
+                assertEquals(session, data.resolve(session.ref))
+            }
+        }
+    }
+
+    @Test fun onlyOneReportedTransportCanIdentifyUnderlyingNetwork() {
+        assertEquals(HistoryNetwork.WLAN, HistoryNetwork.fromTransports(wifi = true, cellular = false))
+        assertEquals(HistoryNetwork.CELLULAR, HistoryNetwork.fromTransports(wifi = false, cellular = true))
+        assertEquals(HistoryNetwork.UNKNOWN, HistoryNetwork.fromTransports(wifi = true, cellular = true))
+        assertEquals(HistoryNetwork.UNKNOWN, HistoryNetwork.fromTransports(wifi = false, cellular = false))
+        assertEquals(HistoryNetwork.UNKNOWN, HistoryNetwork.fromTransports(wifi = true, cellular = false, other = true))
+    }
+
+    @Test fun dischargeLegendUsesSelectedSegmentsAndIsolatedPointsWithoutContext() {
+        val data = snapshot(
+            row(50, network = 1),
+            row(100, event = 2, network = 2),
+            row(102, network = 2),
+            row(500, network = 99),
+            row(700, 1, 1, network = 1),
+            row(702, 1, network = 1)
+        )
+        val chart = data.chart(data.sessions.single())
+        assertEquals(listOf(HistoryNetwork.CELLULAR, HistoryNetwork.UNKNOWN), chart.networks)
+        assertEquals(listOf(listOf(100L, 102L)), chart.selectedSegments.map { run -> run.map { it.timestamp } })
+        assertEquals(listOf(500L, 700L), chart.isolatedPoints.map { it.timestamp })
+        assertEquals(listOf(100L), chart.endpoints.map { it.timestamp })
+        assertTrue(chart.contextRuns.flatten().any { it.networkType == 1 })
+    }
+
+    @Test fun chargingRemainsContinuousWhenNetworkChanges() {
+        val data = snapshot(row(100, 1, 1, network = 1), row(102, 1, percentage = 51, network = 2), row(104, 0, 2, percentage = 52, network = 0))
+        val chart = data.chart(data.sessions.single())
+        assertEquals(listOf(100L, 102L, 104L), chart.selectedSegments.single().map { it.timestamp })
+    }
+
+    @Test fun trendUsesOneRepresentativeForAnInteriorRepeatedLevel() {
+        val data = snapshot(
+            row(100, event = 2, percentage = 52),
+            row(102, percentage = 52),
+            row(104, percentage = 51),
+            row(106, percentage = 51),
+            row(108, percentage = 51),
+            row(110, percentage = 50),
+            row(112, 1, 1, percentage = 50)
+        )
+        val session = data.sessions.single()
+        val trend = data.chart(session).selectedSegments.single()
+        assertEquals(listOf(100L, 106L, 112L), trend.map { it.timestamp })
+        assertEquals(listOf(52, 51, 50), trend.map { it.percentage })
+        assertEquals(6, session.samples.size)
+    }
+
     @Test fun chartDoesNotBridgeShortRestart() {
         val runs = chartRuns(listOf(HistorySample.from(row(100)), HistorySample.from(row(102, capture = 2))))
         assertEquals(2, runs.size)

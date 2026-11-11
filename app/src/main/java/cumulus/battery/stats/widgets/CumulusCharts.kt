@@ -239,37 +239,25 @@ private fun BuildChartPaths(
     chartBottom: Float
 ): Pair<Path, Path> {
     val points = GetChartPoints(dataPoints, tickMax, chartLeft, chartRight, chartTop, chartBottom)
-    val linePath = Path()
-    val fillPath = Path()
-    linePath.moveTo(points[0].x, points[0].y)
-    fillPath.moveTo(points[0].x, chartBottom)
-    fillPath.lineTo(points[0].x, points[0].y)
+    val linePath = smoothChartPath(points)
+    return linePath to chartFillPath(linePath, points.first().x, points.last().x, chartBottom)
+}
+
+internal fun smoothChartPath(points: List<Offset>): Path = Path().apply {
+    moveTo(points.first().x, points.first().y)
     for (i in 1..points.lastIndex) {
-        val previousPoint = points[i - 1]
-        val currentPoint = points[i]
-        val controlOffsetX = (currentPoint.x - previousPoint.x) / 2f
-        val controlPoint1 = Offset(
-            x = previousPoint.x + controlOffsetX,
-            y = previousPoint.y
-        )
-        val controlPoint2 = Offset(
-            x = currentPoint.x - controlOffsetX,
-            y = currentPoint.y
-        )
-        linePath.cubicTo(
-            controlPoint1.x, controlPoint1.y,
-            controlPoint2.x, controlPoint2.y,
-            currentPoint.x, currentPoint.y
-        )
-        fillPath.cubicTo(
-            controlPoint1.x, controlPoint1.y,
-            controlPoint2.x, controlPoint2.y,
-            currentPoint.x, currentPoint.y
-        )
+        val previous = points[i - 1]
+        val current = points[i]
+        val middleX = (previous.x + current.x) / 2f
+        cubicTo(middleX, previous.y, middleX, current.y, current.x, current.y)
     }
-    fillPath.lineTo(points.last().x, chartBottom)
-    fillPath.close()
-    return Pair(linePath, fillPath)
+}
+
+internal fun chartFillPath(line: Path, firstX: Float, lastX: Float, bottom: Float): Path = Path().apply {
+    addPath(line)
+    lineTo(lastX, bottom)
+    lineTo(firstX, bottom)
+    close()
 }
 
 @Composable

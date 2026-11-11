@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.display.DisplayManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.PowerManager
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
@@ -21,6 +22,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import cumulus.battery.stats.objects.BatteryStatsProvider
 import cumulus.battery.stats.objects.BatteryStatsRecorder
 import cumulus.battery.stats.utils.GetTimeStamp
+import cumulus.battery.stats.utils.HistoryNetwork
 import java.util.Timer
 import java.util.TimerTask
 
@@ -192,13 +194,19 @@ class BackgroundService : AccessibilityService() {
     private fun activeNetworkType(): Int = try {
         val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val caps = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
-        when {
-            caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> 0
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 1
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 2
-            else -> 0
-        }
-    } catch (_: Exception) { 0 }
+        caps?.let {
+            HistoryNetwork.fromTransports(
+                wifi = it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                cellular = it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                other = it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    it.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) ||
+                    (Build.VERSION.SDK_INT >= 26 && it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI_AWARE)) ||
+                    (Build.VERSION.SDK_INT >= 27 && it.hasTransport(NetworkCapabilities.TRANSPORT_LOWPAN)) ||
+                    (Build.VERSION.SDK_INT >= 31 && it.hasTransport(NetworkCapabilities.TRANSPORT_USB)) ||
+                    (Build.VERSION.SDK_INT >= 34 && it.hasTransport(NetworkCapabilities.TRANSPORT_THREAD))
+            )
+        }?.code ?: HistoryNetwork.UNKNOWN.code
+    } catch (_: Exception) { HistoryNetwork.UNKNOWN.code }
 
     private fun getBatteryChangedIntent(context: Context): Intent? {
         return try {

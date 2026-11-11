@@ -22,37 +22,40 @@ import androidx.compose.ui.unit.sp
 import cumulus.battery.stats.ui.theme.cumulusColor
 import cumulus.battery.stats.utils.*
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HistoryBatteryChart(chart: HistoryChart, kind: SessionKind, duration: Long) {
-    val accent = if (kind == SessionKind.DISCHARGING) cumulusColor().blue
-        else if (isSystemInDarkTheme()) Color(0xFF48CE79) else Color(0xFF20AA55)
+    val dark = isSystemInDarkTheme()
     val secondary = MaterialTheme.colorScheme.secondary
     val surface = MaterialTheme.colorScheme.surface
     val sameDay = historyLabel(chart.start, "MMdd") == historyLabel(chart.end, "MMdd")
     val tickPattern = if (chart.end - chart.start < 120) "HH:mm:ss" else if (sameDay) "HH:mm" else "M/d HH:mm"
     val ticks = historyTickTimes(chart.start, chart.end)
     val wlan = cumulusColor().blue
-    val cellular = if (isSystemInDarkTheme()) Color(0xFF48CE79) else Color(0xFF20AA55)
-    fun networkColor(type: Int) = if (kind == SessionKind.CHARGING) accent else when (type) {
-        1 -> wlan
-        2 -> cellular
-        else -> secondary
+    val cellular = if (dark) Color(0xFF48CE79) else Color(0xFF20AA55)
+    val unknown = if (dark) Color(0xFFA7A7A7) else Color(0xFF737373)
+    fun networkColor(type: HistoryNetwork) = if (kind == SessionKind.CHARGING) cellular else when (type) {
+        HistoryNetwork.WLAN -> wlan
+        HistoryNetwork.CELLULAR -> cellular
+        HistoryNetwork.UNKNOWN -> unknown
     }
     HistoryCard {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column {
-                Text(if (kind == SessionKind.CHARGING) "充电时长" else "使用时长",
-                    fontSize = 12.sp, color = secondary)
-                Text(DurationToText(duration), fontSize = 24.sp, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary)
-            }
-            if (kind == SessionKind.DISCHARGING) {
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for ((label, color) in listOf("WLAN" to wlan, "蜂窝网络" to cellular)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Spacer(Modifier.size(6.dp).background(color, CircleShape))
-                            Text(label, fontSize = 11.sp, color = secondary)
-                        }
+        Text(if (kind == SessionKind.CHARGING) "充电时长" else "使用时长",
+            fontSize = 12.sp, color = secondary)
+        Text(DurationToText(duration), fontSize = 24.sp, fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary)
+        if (kind == SessionKind.DISCHARGING && chart.networks.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (type in chart.networks) {
+                    val label = when (type) {
+                        HistoryNetwork.WLAN -> "WLAN"
+                        HistoryNetwork.CELLULAR -> "蜂窝网络"
+                        HistoryNetwork.UNKNOWN -> "未知"
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Spacer(Modifier.size(6.dp).background(networkColor(type), CircleShape))
+                        Text(label, fontSize = 11.sp, color = secondary)
                     }
                 }
             }
@@ -66,14 +69,15 @@ fun HistoryBatteryChart(chart: HistoryChart, kind: SessionKind, duration: Long) 
                 val bottom = size.height - 30.dp.toPx()
                 fun point(sample: HistorySample) = Offset(left + chart.x(sample.timestamp) * (right - left),
                     bottom - sample.percentage.coerceIn(0, 100) / 100f * (bottom - top))
-                fun path(samples: List<HistorySample>): Path = Path().apply {
-                    samples.forEachIndexed { index, sample ->
-                        val p = point(sample)
-                        if (index == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y)
-                    }
+                val contexts = chart.contextRuns.filter { it.size > 1 }.map { smoothChartPath(it.map(::point)) }
+                val selected = chart.selectedSegments.map { samples ->
+                    val points = samples.map(::point)
+                    val line = smoothChartPath(points)
+                    val firstX = points.first().x
+                    val lastX = points.last().x
+                    val fill = if (lastX - firstX >= 2.dp.toPx()) chartFillPath(line, firstX, lastX, bottom) else null
+                    Triple(networkColor(HistoryNetwork.fromCode(samples.first().networkType)), line, fill)
                 }
-                val contexts = chart.contextRuns.map { path(it) }
-                val selected = chart.selectedRuns.map { it to path(it) }
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = secondary.toArgb()
                     textSize = 10.sp.toPx()
@@ -87,28 +91,21 @@ fun HistoryBatteryChart(chart: HistoryChart, kind: SessionKind, duration: Long) 
                         drawContext.canvas.nativeCanvas.drawText("$percentage%", right + 6.dp.toPx(), y + 3.dp.toPx(), paint)
                     }
                     contexts.forEach { drawPath(it, secondary.copy(alpha = 0.18f), style = stroke) }
-                    selected.forEach { (samples, line) ->
-                        val color = networkColor(samples.first().networkType)
-                        if (samples.size > 1) {
-                            val fill = Path().apply {
-                                addPath(line)
-                                lineTo(point(samples.last()).x, bottom)
-                                lineTo(point(samples.first()).x, bottom)
-                                close()
-                            }
-                            drawPath(fill, Brush.verticalGradient(
-                                listOf(color.copy(alpha = 0.3f), color.copy(alpha = 0.01f)), top, bottom))
-                        }
+                    selected.forEach { (color, line, fill) ->
+                        if (fill != null) drawPath(fill, Brush.verticalGradient(
+                            listOf(color.copy(alpha = 0.3f), color.copy(alpha = 0.01f)), top, bottom))
                         drawPath(line, color, style = stroke)
-                        if (samples.size == 1) drawCircle(color, 3.dp.toPx(), point(samples.first()))
                     }
-                    listOfNotNull(chart.selected.firstOrNull(), chart.selected.lastOrNull())
-                        .distinctBy { it.timestamp }.forEach { sample ->
-                            val p = point(sample)
-                            drawCircle(surface, 3.3.dp.toPx(), p)
-                            drawCircle(networkColor(sample.networkType), 3.3.dp.toPx(), p,
-                                style = Stroke(1.8.dp.toPx()))
-                        }
+                    chart.isolatedPoints.forEach { sample ->
+                        val color = networkColor(HistoryNetwork.fromCode(sample.networkType))
+                        drawCircle(color.copy(alpha = 0.6f), 1.8.dp.toPx(), point(sample))
+                    }
+                    chart.endpoints.forEach { sample ->
+                        val p = point(sample)
+                        drawCircle(surface, 3.3.dp.toPx(), p)
+                        drawCircle(networkColor(HistoryNetwork.fromCode(sample.networkType)), 3.3.dp.toPx(), p,
+                            style = Stroke(1.8.dp.toPx()))
+                    }
                     ticks.forEachIndexed { index, timestamp ->
                         paint.textAlign = when { ticks.size == 1 -> Paint.Align.CENTER; index == 0 -> Paint.Align.LEFT; index == ticks.lastIndex -> Paint.Align.RIGHT; else -> Paint.Align.CENTER }
                         drawContext.canvas.nativeCanvas.drawText(historyLabel(timestamp, tickPattern), left + (right - left) * chart.x(timestamp),

@@ -14,6 +14,24 @@ const val HISTORY_WINDOW_SECONDS = 7L * 24 * 3600
 // 12 missed screen-off samples (10s), or 60 screen-on samples (2s).
 const val HISTORY_GAP_SECONDS = 120L
 
+enum class HistoryNetwork(val code: Int) {
+    WLAN(1), CELLULAR(2), UNKNOWN(0);
+
+    companion object {
+        fun fromCode(code: Int): HistoryNetwork = when (code) {
+            WLAN.code -> WLAN
+            CELLULAR.code -> CELLULAR
+            else -> UNKNOWN
+        }
+
+        fun fromTransports(wifi: Boolean, cellular: Boolean, other: Boolean = false): HistoryNetwork = when {
+            other || wifi == cellular -> UNKNOWN
+            wifi -> WLAN
+            else -> CELLULAR
+        }
+    }
+}
+
 enum class SessionKind { CHARGING, DISCHARGING }
 enum class SessionBoundary { STATE_CHANGE, GAP, UNKNOWN, RETENTION, LATEST }
 
@@ -51,11 +69,22 @@ data class SessionRef(
 
 data class Session(val ref: SessionRef, val samples: List<HistorySample>, val endpoint: HistorySample) {
     val duration: Long get() = ref.lastTimestamp - ref.firstTimestamp
+    val visibleInHistory: Boolean get() = duration >= 60 || samples.first().percentage != endpoint.percentage
 }
 
 data class HistoryChart(val start: Long, val end: Long,
     val contextRuns: List<List<HistorySample>>, val selected: List<HistorySample>,
     val selectedRuns: List<List<HistorySample>> = chartRuns(selected)) {
+    val selectedSegments = selectedRuns.filter { it.first().timestamp < it.last().timestamp }
+    val isolatedPoints = selectedRuns.filter { it.first().timestamp == it.last().timestamp }.map { it.last() }
+    val endpoints = listOfNotNull(selected.firstOrNull(), selected.lastOrNull())
+        .distinctBy { it.timestamp }
+        .filter { endpoint -> selectedSegments.any { endpoint == it.first() || endpoint == it.last() } }
+    val networks = HistoryNetwork.entries.filter { network ->
+        selectedSegments.any { HistoryNetwork.fromCode(it.first().networkType) == network } ||
+            isolatedPoints.any { HistoryNetwork.fromCode(it.networkType) == network }
+    }
+
     fun x(timestamp: Long): Float = if (start == end) 0.5f
         else ((timestamp - start).toDouble() / (end - start)).toFloat()
 }
@@ -80,8 +109,8 @@ class HistorySnapshot private constructor(
             networkType = session.samples.last().networkType)
         val start = nearby.firstOrNull()?.timestamp ?: session.ref.firstTimestamp
         val end = nearby.lastOrNull()?.timestamp ?: session.ref.lastTimestamp
-        return HistoryChart(start, end, chartRuns(nearby).map { simplify(it) },
-            selected, chartRuns(selected).map { simplify(it) })
+        return HistoryChart(start, end, chartRuns(nearby, splitNetwork = false).map(::simplify),
+            selected, chartRuns(selected, splitNetwork = session.ref.kind == SessionKind.DISCHARGING).map(::simplify))
     }
 
     companion object {
@@ -122,7 +151,7 @@ class HistorySnapshot private constructor(
     }
 }
 
-fun chartRuns(rows: List<HistorySample>): List<List<HistorySample>> {
+fun chartRuns(rows: List<HistorySample>, splitNetwork: Boolean = true): List<List<HistorySample>> {
     val runs = mutableListOf<MutableList<HistorySample>>()
     var previous: HistorySample? = null
     for (row in rows) {
@@ -130,7 +159,7 @@ fun chartRuns(rows: List<HistorySample>): List<List<HistorySample>> {
         val last = previous
         if (last == null || row.captureId != last.captureId || row.timestamp - last.timestamp > HISTORY_GAP_SECONDS) {
             runs.add(mutableListOf(row))
-        } else if (row.networkType != last.networkType) {
+        } else if (splitNetwork && HistoryNetwork.fromCode(row.networkType) != HistoryNetwork.fromCode(last.networkType)) {
             runs.last().add(row)
             runs.add(mutableListOf(row))
         } else {
@@ -157,7 +186,27 @@ private fun digest(rows: List<HistorySample>): String {
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-private fun simplify(rows: List<HistorySample>): List<HistorySample> {
+private fun collapseLevelPlateaus(samples: List<HistorySample>): List<HistorySample> {
+    if (samples.size <= 2) return samples
+    return buildList {
+        add(samples.first())
+        var start = 1
+        while (start < samples.lastIndex) {
+            var end = start
+            while (end < samples.lastIndex - 1 && samples[end + 1].percentage == samples[start].percentage) end++
+            if (samples[start].percentage != last().percentage &&
+                (end < samples.lastIndex - 1 || samples[start].percentage != samples.last().percentage)) {
+                val midpoint = samples[start].timestamp + (samples[end].timestamp - samples[start].timestamp) / 2
+                add(samples.subList(start, end + 1).minBy { kotlin.math.abs(it.timestamp - midpoint) })
+            }
+            start = end + 1
+        }
+        add(samples.last())
+    }
+}
+
+private fun simplify(samples: List<HistorySample>): List<HistorySample> {
+    val rows = collapseLevelPlateaus(samples)
     if (rows.size <= 720) return rows
     val step = (rows.size / 360).coerceAtLeast(1)
     return buildList {

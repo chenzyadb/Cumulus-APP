@@ -34,14 +34,13 @@ class HistoryActivity : ComponentActivity() {
         setContent {
             HistoryPage("历史记录", { finish() },
                 loadingMessage = if (state is HistoryLoadState.Loading) "正在读取历史记录…" else null) {
-                item { Text("仅显示当前保留的七天采样", fontSize = 14.sp, color = MaterialTheme.colorScheme.secondary) }
                 when (val value = state) {
                     HistoryLoadState.Loading -> Unit
                     HistoryLoadState.Failed -> item { HistoryMessage("历史记录读取失败", "重试", ::reload) }
                     HistoryLoadState.Unavailable -> Unit
                     is HistoryLoadState.Ready -> {
-                        val sessions = value.value.sessions.asReversed()
-                        if (sessions.isEmpty()) item { HistoryMessage("暂无充放电记录，开启记录后会在这里显示。") }
+                        val sessions = value.value.sessions.asReversed().filter { it.visibleInHistory }
+                        if (sessions.isEmpty()) item { HistoryMessage("暂无充放电记录") }
                         sessions.groupBy { historyLabel(it.ref.firstTimestamp, "yyyy-MM-dd") }.forEach { (day, entries) ->
                             item(key = day) { HistorySectionTitle(day) }
                             items(entries, key = { "${it.ref.kind}-${it.ref.firstTimestamp}" }) { session ->

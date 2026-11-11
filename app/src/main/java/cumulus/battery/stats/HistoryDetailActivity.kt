@@ -16,7 +16,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
-import cumulus.battery.stats.ui.theme.cumulusColor
 import cumulus.battery.stats.utils.*
 import cumulus.battery.stats.widgets.*
 import kotlinx.coroutines.CancellationException
@@ -46,7 +45,7 @@ class HistoryDetailActivity : ComponentActivity() {
                     HistoryLoadState.Loading -> Unit
                     HistoryLoadState.Failed -> item { HistoryMessage("记录读取失败", "重试", ::reload) }
                     HistoryLoadState.Unavailable -> item {
-                        HistoryMessage("这条记录已变化或不可用，可能已被清理。请返回历史列表重新选择。", "返回历史记录", ::finish)
+                        HistoryMessage("记录不可用，请重新选择。", "返回历史记录", ::finish)
                     }
                     is HistoryLoadState.Ready -> {
                         val detail = value.value
@@ -62,7 +61,7 @@ class HistoryDetailActivity : ComponentActivity() {
                                     change <= 0 -> "使用了${-change}%的电量"
                                     else -> "电量回升了${change}%"
                                 }
-                                Text(headline, fontSize = 40.sp, fontWeight = FontWeight.Bold, color = cumulusColor().blue)
+                                HistoryHeadline(headline)
                                 Text(historyRange(session.ref.firstTimestamp, session.ref.lastTimestamp, ::historyLabel),
                                     fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
                             }
@@ -83,7 +82,7 @@ class HistoryDetailActivity : ComponentActivity() {
                                 if (session.ref.sampleCount >= 2) item { PowerConsumptionBasicInfoBar(analysis.report) }
                                 item { HistorySectionTitle("应用使用详情") }
                                 val apps = analysis.report.appStats.entries.sortedByDescending { it.value.averagePower.toLong() * it.value.duration }
-                                if (apps.isEmpty()) item { HistoryMessage("暂无有效应用样本") }
+                                if (apps.isEmpty()) item { HistoryMessage("暂无应用使用数据") }
                                 items(apps, key = { it.key }) { entry ->
                                     AppDetailsBar(analysis.apps.getValue(entry.key), entry.value, analysis.report.screenOn)
                                 }

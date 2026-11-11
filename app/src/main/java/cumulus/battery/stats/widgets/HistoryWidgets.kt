@@ -14,6 +14,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cumulus.battery.stats.R
@@ -78,4 +80,24 @@ fun HistoryMessage(text: String, action: String? = null, onAction: () -> Unit = 
 fun HistorySectionTitle(text: String) {
     Text(text, Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp), fontSize = 14.sp,
         color = cumulusColor().purple, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+fun HistoryHeadline(text: String) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val measurer = rememberTextMeasurer()
+        val style = LocalTextStyle.current.copy(fontWeight = FontWeight.Bold)
+        val available = with(LocalDensity.current) { maxWidth.roundToPx() }
+        val textWithMargin = text + "电"
+        var low = 4
+        var high = 160
+        while (low < high) {
+            val size = (low + high + 1) / 2
+            val width = measurer.measure(textWithMargin, style.copy(fontSize = (size / 4f).sp),
+                softWrap = false, maxLines = 1).size.width
+            if (width <= available) low = size else high = size - 1
+        }
+        Text(text, style = style, fontSize = (low / 4f).sp, maxLines = 1, softWrap = false,
+            color = cumulusColor().blue)
+    }
 }
