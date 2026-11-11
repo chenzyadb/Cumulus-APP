@@ -112,3 +112,22 @@ fun HistoryHeadline(text: String) {
             color = cumulusColor().blue)
     }
 }
+
+@Composable
+fun HistoryDateRange(start: Long, end: Long) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val measurer = rememberTextMeasurer()
+        val style = LocalTextStyle.current.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        val width = with(LocalDensity.current) { maxWidth.roundToPx() }
+        val wrap = remember(measurer, style, width) {
+            measurer.measure("12月28日 23:59~12月28日 23:59", style, softWrap = false).size.width > width
+        }
+        val range = historyRange(start, end, ::historyLabel)
+        val dateText = when {
+            !wrap -> range
+            range.substringAfter('~').contains('月') -> range.replace("~", "\n~")
+            else -> range.replaceFirst(' ', '\n')
+        }
+        Text(dateText, style = style, color = MaterialTheme.colorScheme.secondary)
+    }
+}

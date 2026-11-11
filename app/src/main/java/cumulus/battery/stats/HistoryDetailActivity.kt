@@ -62,8 +62,7 @@ class HistoryDetailActivity : ComponentActivity() {
                                     else -> "电量回升了${change}%"
                                 }
                                 HistoryHeadline(headline)
-                                Text(historyRange(session.ref.firstTimestamp, session.ref.lastTimestamp, ::historyLabel),
-                                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                                HistoryDateRange(session.ref.firstTimestamp, session.ref.lastTimestamp)
                             }
                         }
                         item { HistoryBatteryChart(detail.chart, session.ref.kind, session.duration) }
