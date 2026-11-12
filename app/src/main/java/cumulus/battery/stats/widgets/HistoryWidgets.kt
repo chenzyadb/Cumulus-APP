@@ -49,12 +49,13 @@ fun HistoryPage(title: String, onBack: () -> Unit, loadingMessage: String? = nul
                         fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 }
             }) { padding ->
+                val listState = rememberLazyListState()
                 if (loadingMessage != null) {
                     Column(Modifier.fillMaxSize().padding(padding).padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
                         HistoryMessage(loadingMessage)
                     }
                 } else {
-                    LazyColumn(Modifier.fillMaxSize().padding(padding), state = rememberLazyListState(),
+                    LazyColumn(Modifier.fillMaxSize().padding(padding), state = listState,
                         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
                 }
@@ -108,7 +109,7 @@ fun HistoryHeadline(text: String) {
             }
             (low / 4f).sp
         }
-        Text(text, style = style, fontSize = fontSize, maxLines = 1, softWrap = false,
+        Text(text, modifier = Modifier.offset(x = (-3).dp), style = style, fontSize = fontSize, maxLines = 1, softWrap = false,
             color = cumulusColor().blue)
     }
 }

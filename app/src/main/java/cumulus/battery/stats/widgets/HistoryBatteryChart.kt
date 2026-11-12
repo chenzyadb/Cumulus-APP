@@ -40,10 +40,12 @@ fun HistoryBatteryChart(chart: HistoryChart, kind: SessionKind, duration: Long) 
         HistoryNetwork.UNKNOWN -> unknown
     }
     HistoryCard {
-        Text(if (kind == SessionKind.CHARGING) "充电时长" else "使用时长",
-            fontSize = 12.sp, color = secondary)
-        Text(DurationToText(duration), fontSize = 24.sp, fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary)
+        Column(verticalArrangement = Arrangement.spacedBy((-3).dp)) {
+            Text(if (kind == SessionKind.CHARGING) "充电时长" else "使用时长",
+                fontSize = 12.sp, color = secondary)
+            Text(DurationToText(duration), fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary)
+        }
         Spacer(Modifier.padding(top = 12.dp).fillMaxWidth().height(180.dp)
             .semantics { contentDescription = "电量曲线，纵轴0至100%" }
             .drawWithCache {

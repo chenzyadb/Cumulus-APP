@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.view.doOnPreDraw
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -49,6 +50,7 @@ import cumulus.battery.stats.objects.BatteryStatsProvider
 import cumulus.battery.stats.objects.BatteryStatsRecorder
 import cumulus.battery.stats.ui.theme.CumulusTheme
 import cumulus.battery.stats.ui.theme.cumulusColor
+import cumulus.battery.stats.utils.BatteryHistoryLoader
 import cumulus.battery.stats.utils.BatteryStatsRecordAnalysis
 import cumulus.battery.stats.utils.BatteryUsageReport
 import cumulus.battery.stats.utils.DurationToText
@@ -140,6 +142,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+        val root = window.decorView
+        root.doOnPreDraw {
+            root.post { BatteryHistoryLoader.get(applicationContext).warm() }
         }
     }
 

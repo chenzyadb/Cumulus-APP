@@ -1,5 +1,6 @@
 package cumulus.battery.stats.utils
 
+import java.io.BufferedOutputStream
 import java.io.DataOutputStream
 import java.io.OutputStream
 import java.io.Serializable
@@ -11,6 +12,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 const val HISTORY_WINDOW_SECONDS = 7L * 24 * 3600
+internal const val HISTORY_CHART_MAX_PADDING = 3600L
 // 12 missed screen-off samples (10s), or 60 screen-on samples (2s).
 const val HISTORY_GAP_SECONDS = 120L
 
@@ -69,11 +71,12 @@ data class SessionRef(
 
 data class Session(val ref: SessionRef, val samples: List<HistorySample>, val endpoint: HistorySample) {
     val duration: Long get() = ref.lastTimestamp - ref.firstTimestamp
+    internal val chartPadding: Long get() = (duration / 4).coerceIn(1L, HISTORY_CHART_MAX_PADDING)
     val visibleInHistory: Boolean get() = duration >= 60 || samples.first().percentage != endpoint.percentage
 }
 
-data class HistoryChart(val start: Long, val end: Long,
-    val contextRuns: List<List<HistorySample>>, val selected: List<HistorySample>,
+class HistoryChart(val start: Long, val end: Long,
+    val contextRuns: List<List<HistorySample>>, selected: List<HistorySample>,
     val selectedRuns: List<List<HistorySample>> = chartRuns(selected)) {
     val selectedSegments = selectedRuns.filter { it.first().timestamp < it.last().timestamp }
     val isolatedPoints = selectedRuns.filter { it.first().timestamp == it.last().timestamp }.map { it.last() }
@@ -89,28 +92,56 @@ data class HistoryChart(val start: Long, val end: Long,
         else ((timestamp - start).toDouble() / (end - start)).toFloat()
 }
 
+internal data class HistorySessionSummary(val ref: SessionRef, val firstPercentage: Int, val lastPercentage: Int) {
+    val duration: Long get() = ref.lastTimestamp - ref.firstTimestamp
+}
+
+internal fun Session.summary() = HistorySessionSummary(ref, samples.first().percentage, endpoint.percentage)
+
+internal class HistoryData(val snapshot: HistorySnapshot, dayLabel: (Long) -> String) {
+    val days = snapshot.sessions.asReversed().asSequence()
+        .filter { it.visibleInHistory }
+        .map(Session::summary)
+        .groupBy { dayLabel(it.ref.firstTimestamp) }
+}
+
 class HistorySnapshot private constructor(
-    val sessions: List<Session>, private val rows: List<HistorySample>
+    val sessions: List<Session>, private val rows: List<HistorySample>, private val builtAt: Long
 ) {
+    internal val expiresAt = sessions.firstOrNull()?.let { it.ref.firstTimestamp + HISTORY_WINDOW_SECONDS + 1 }
+        ?: Long.MAX_VALUE
+    internal val chartTailEnd = sessions.maxOfOrNull { it.ref.lastTimestamp + it.chartPadding } ?: Long.MIN_VALUE
+
     fun resolve(ref: SessionRef): Session? {
         val current = sessions.firstOrNull { it.ref.firstTimestamp == ref.firstTimestamp && it.ref.kind == ref.kind }
             ?: return null
         return current.takeIf { it.ref == ref }
     }
 
-    fun analysis(session: Session): BatteryStatsRecordAnalysis = BatteryStatsRecordAnalysis.forSession(
-        session, rows.takeWhile { it.timestamp <= session.ref.lastTimestamp }.map { it.toRecord() })
+    fun analysis(session: Session, now: Long = builtAt): BatteryStatsRecordAnalysis = BatteryStatsRecordAnalysis.forSession(
+        session, rowsBetween(now - HISTORY_WINDOW_SECONDS, session.ref.lastTimestamp).map { it.toRecord() })
 
-    fun chart(session: Session): HistoryChart {
-        val padding = (session.duration / 4).coerceIn(1L, 3600L)
-        val nearby = rows.filter { it.timestamp >= session.ref.firstTimestamp - padding &&
-            it.timestamp <= session.ref.lastTimestamp + padding }
+    fun chart(session: Session, now: Long = builtAt, tail: List<HistorySample> = emptyList()): HistoryChart {
+        val first = maxOf(session.ref.firstTimestamp - session.chartPadding, now - HISTORY_WINDOW_SECONDS)
+        val last = minOf(session.ref.lastTimestamp + session.chartPadding, now)
+        val nearby = rowsBetween(first, last)
+        val context = if (tail.isEmpty()) nearby else {
+            val tailStart = tail.first().timestamp
+            nearby.takeWhile { it.timestamp < tailStart } + tail
+        }
         val selected = session.samples + session.endpoint.copy(
             networkType = session.samples.last().networkType)
-        val start = nearby.firstOrNull()?.timestamp ?: session.ref.firstTimestamp
-        val end = nearby.lastOrNull()?.timestamp ?: session.ref.lastTimestamp
-        return HistoryChart(start, end, chartRuns(nearby, splitNetwork = false).map(::simplify),
+        val start = context.firstOrNull()?.timestamp ?: session.ref.firstTimestamp
+        val end = context.lastOrNull()?.timestamp ?: session.ref.lastTimestamp
+        return HistoryChart(start, end, chartRuns(context, splitNetwork = false).map(::simplify),
             selected, chartRuns(selected, splitNetwork = session.ref.kind == SessionKind.DISCHARGING).map(::simplify))
+    }
+
+    private fun rowsBetween(first: Long, last: Long): List<HistorySample> {
+        if (first > last) return emptyList()
+        val start = rows.binarySearchBy(first) { it.timestamp }.let { if (it >= 0) it else -it - 1 }
+        val end = rows.binarySearchBy(last) { it.timestamp }.let { if (it >= 0) it + 1 else -it - 1 }
+        return rows.subList(start, end)
     }
 
     companion object {
@@ -146,7 +177,7 @@ class HistorySnapshot private constructor(
                     candidate.add(row)
                 }
             }
-            return HistorySnapshot(sessions, rows)
+            return HistorySnapshot(sessions, rows, now)
         }
     }
 }
@@ -176,7 +207,7 @@ private fun digest(rows: List<HistorySample>): String {
         override fun write(value: Int) = Unit
         override fun write(buffer: ByteArray, offset: Int, length: Int) = Unit
     }
-    DataOutputStream(DigestOutputStream(sink, digest)).use { out -> rows.forEach {
+    DataOutputStream(BufferedOutputStream(DigestOutputStream(sink, digest))).use { out -> rows.forEach {
         out.writeLong(it.timestamp)
         val name = it.packageName.toByteArray(Charsets.UTF_8)
         out.writeInt(name.size); out.write(name)
@@ -221,10 +252,13 @@ private fun simplify(samples: List<HistorySample>): List<HistorySample> {
 }
 
 fun historyTime(rawSeconds: Long, wallClockEncoding: Boolean, zone: TimeZone,
-    pattern: String = "MM-dd HH:mm"): String = SimpleDateFormat(pattern, Locale.getDefault()).run {
-    timeZone = if (wallClockEncoding) TimeZone.getTimeZone("UTC") else zone
-    format(Date(rawSeconds * 1000))
-}
+    pattern: String = "MM-dd HH:mm"): String =
+    historyFormatter(wallClockEncoding, zone, pattern).format(Date(rawSeconds * 1000))
+
+internal fun historyFormatter(wallClockEncoding: Boolean, zone: TimeZone, pattern: String): SimpleDateFormat =
+    SimpleDateFormat(pattern, Locale.getDefault()).apply {
+        timeZone = if (wallClockEncoding) TimeZone.getTimeZone("UTC") else zone
+    }
 
 fun appUsedPercentage(report: BatteryStatsReport, screen: ScreenPowerStats): Double? {
     val denominator = screen.averagePower.toDouble() * screen.duration

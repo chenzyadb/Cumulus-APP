@@ -187,12 +187,13 @@ class SettingsActivity : ComponentActivity() {
             builder.setTitle("警告")
             builder.setMessage("清除数据操作不可逆")
             builder.setPositiveButton("继续") { _, _ ->
-                BatteryStatsRecorder.deleteHistoryData()
-                Toast.makeText(
-                    applicationContext,
-                    "历史数据已清除",
-                    Toast.LENGTH_LONG
-                ).show()
+                BatteryStatsRecorder.deleteHistoryData(applicationContext) { succeeded ->
+                    Toast.makeText(
+                        applicationContext,
+                        if (succeeded) "历史数据已清除" else "历史数据清除失败，请重试",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
             builder.setNegativeButton("取消") { _, _ ->
                 Toast.makeText(applicationContext, "已取消操作", Toast.LENGTH_LONG).show()

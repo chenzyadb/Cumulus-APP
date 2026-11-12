@@ -10,6 +10,8 @@ class BatteryDataSQLHelper(context: Context) :
     SQLiteOpenHelper(context, "battery_data.db", null, 2) {
 
     private val tableName = "BatteryData"
+    private val columns = arrayOf("timestamp", "packageName", "batteryStatus", "batteryPercentage",
+        "batteryPower", "batteryTemperature", "networkType", "powerConnected", "powerEvent", "captureId")
 
     override fun onCreate(dataBase: SQLiteDatabase?) {
         if (dataBase != null) {
@@ -67,16 +69,16 @@ class BatteryDataSQLHelper(context: Context) :
     }
 
     @Synchronized
-    fun insert(item: BatteryStatsItem) {
+    fun insert(item: BatteryStatsItem): Boolean {
         val dataBase = writableDatabase
         createTable(dataBase)
 
-        try {
+        return try {
             val existing = dataBase.query(tableName, arrayOf("powerEvent"), "timestamp = ?",
                 arrayOf(item.timestamp.toString()), null, null, null).use {
                 if (it.moveToFirst()) it.getInt(0) else 0
             }
-            if (existing != 0 && item.powerEvent == 0) return
+            if (existing != 0 && item.powerEvent == 0) return false
             val contentValues = ContentValues()
             contentValues.apply {
                 put("timestamp", item.timestamp)
@@ -95,9 +97,10 @@ class BatteryDataSQLHelper(context: Context) :
                 null,
                 contentValues,
                 SQLiteDatabase.CONFLICT_REPLACE
-            )
+            ) != -1L
         } catch (e: Exception) {
             e.printStackTrace()
+            false
         }
     }
 
@@ -106,7 +109,7 @@ class BatteryDataSQLHelper(context: Context) :
             val records: MutableList<BatteryStatsItem> = mutableListOf()
             readableDatabase.query(
                 tableName,
-                null,
+                columns,
                 null,
                 null,
                 null,
@@ -129,7 +132,7 @@ class BatteryDataSQLHelper(context: Context) :
         try {
             readableDatabase.query(
                 tableName,
-                null,
+                columns,
                 null,
                 null,
                 null,
@@ -157,7 +160,7 @@ class BatteryDataSQLHelper(context: Context) :
             ).use { it.moveToFirst() }
             if (!exists) return emptyList()
             val records = mutableListOf<BatteryStatsItem>()
-            database.query(tableName, null, "timestamp >= ? AND timestamp <= ?",
+            database.query(tableName, columns, "timestamp >= ? AND timestamp <= ?",
                 arrayOf((now - HISTORY_WINDOW_SECONDS).toString(), now.toString()),
                 null, null, "timestamp ASC").use { cursor ->
                 while (cursor.moveToNext()) records.add(cursor.toRecord())
@@ -170,18 +173,11 @@ class BatteryDataSQLHelper(context: Context) :
     }
 
     fun deleteAll() {
-        try {
-            writableDatabase.delete(tableName, null, null)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        writableDatabase.delete(tableName, null, null)
     }
 }
 
 private fun Cursor.toRecord() = BatteryStatsItem(
-    getLong(getColumnIndexOrThrow("timestamp")), getString(getColumnIndexOrThrow("packageName")),
-    getInt(getColumnIndexOrThrow("batteryStatus")), getInt(getColumnIndexOrThrow("batteryPercentage")),
-    getInt(getColumnIndexOrThrow("batteryPower")), getInt(getColumnIndexOrThrow("batteryTemperature")),
-    getInt(getColumnIndexOrThrow("networkType")), getInt(getColumnIndexOrThrow("powerConnected")),
-    getInt(getColumnIndexOrThrow("powerEvent")), getLong(getColumnIndexOrThrow("captureId"))
+    getLong(0), getString(1), getInt(2), getInt(3), getInt(4), getInt(5),
+    getInt(6), getInt(7), getInt(8), getLong(9)
 )
