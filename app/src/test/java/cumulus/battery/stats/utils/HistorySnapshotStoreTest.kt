@@ -42,7 +42,7 @@ class HistorySnapshotStoreTest {
             assertSame(original, store.current())
             assertEquals(1, reads.get())
             val session = original.snapshot.sessions.single()
-            val chart = original.snapshot.chart(session, time.get(), store.chartTail(original, session))
+            val chart = original.snapshot.chart(session, checkNotNull(store.chartInput(original, session)))
             assertEquals(225L, chart.end)
             assertEquals(48, chart.contextRuns.last().last().percentage)
         }
@@ -55,11 +55,15 @@ class HistorySnapshotStoreTest {
             store.warm()
             val original = ready(store)
             val ref = original.snapshot.sessions.single().ref
+            val prepared = prepare(store, original)
+            assertTrue(store.handOff(prepared))
             time.incrementAndGet()
             val expired = withTimeout(5000) {
                 store.states.filterIsInstance<HistorySnapshotStore.State.Ready>().first { it !== original }
             }
             assertNull(expired.snapshot.resolve(ref))
+            assertNull(store.takeOverview(original, ref))
+            assertFalse(store.handOff(prepared))
         }
     }
 
@@ -84,15 +88,15 @@ class HistorySnapshotStoreTest {
                 store.warm()
                 val original = ready(store)
                 val session = original.snapshot.sessions.single()
-                val overview = HistoryOverview(session.summary(), original.snapshot.chart(session))
-                assertTrue(store.handOff(original, overview))
+                val prepared = prepare(store, original)
+                assertTrue(store.handOff(prepared))
                 time.incrementAndGet()
                 store.committed(row(221, event = 2))
                 assertTrue(readStarted.await(5, TimeUnit.SECONDS))
                 store.beginClear()
                 assertSame(HistorySnapshotStore.State.Loading, store.current())
                 assertNull(store.takeOverview(original, session.ref))
-                assertFalse(store.handOff(original, overview))
+                assertFalse(store.handOff(prepared))
                 store.finishClear()
                 releaseRead.countDown()
                 assertNull(ready(store).snapshot.resolve(session.ref))
@@ -101,6 +105,56 @@ class HistorySnapshotStoreTest {
         } finally {
             releaseRead.countDown()
         }
+    }
+
+    @Test
+    fun handoffAcceptsSameChartInputsAndRejectsAnOrdinaryTailChange() = runBlocking {
+        val time = AtomicLong(220)
+        withStore(time, { now -> HistorySnapshot.build(records, now) }) { store ->
+            store.warm()
+            val original = ready(store)
+            val prepared = prepare(store, original)
+            val ref = prepared.overview.session.ref
+            time.incrementAndGet()
+            assertTrue(store.handOff(prepared))
+            assertSame(prepared.overview, store.takeOverview(original, ref))
+            assertNull(store.takeOverview(original, ref))
+
+            assertTrue(store.handOff(prepared))
+            store.committed(row(221))
+            assertSame(original, store.current())
+            assertNull(store.takeOverview(original, ref))
+            assertFalse(store.handOff(prepared))
+
+            val updated = prepare(store, original)
+            time.set(300)
+            store.committed(row(300))
+            assertTrue(store.handOff(updated))
+            assertEquals(221L, store.takeOverview(original, ref)?.chart?.end)
+        }
+    }
+
+    @Test
+    fun handoffExpiresWhenTheRetentionCutoffRemovesChartContextBeforeTheSession() = runBlocking {
+        val time = AtomicLong(75 + HISTORY_WINDOW_SECONDS)
+        withStore(time, { now -> HistorySnapshot.build(listOf(row(75)) + records, now) }) { store ->
+            store.warm()
+            val original = ready(store)
+            val prepared = prepare(store, original)
+            assertEquals(75L, prepared.overview.chart.start)
+            assertTrue(store.handOff(prepared))
+
+            time.incrementAndGet()
+            assertSame(original, store.current())
+            assertNull(store.takeOverview(original, prepared.overview.session.ref))
+            assertEquals(100L, prepare(store, original).overview.chart.start)
+        }
+    }
+
+    private fun prepare(store: HistorySnapshotStore, ready: HistorySnapshotStore.State.Ready): PreparedHistoryOverview {
+        val session = ready.snapshot.sessions.single()
+        val input = checkNotNull(store.chartInput(ready, session))
+        return PreparedHistoryOverview(ready, session, HistoryOverview(session.summary(), ready.snapshot.chart(session, input)), input)
     }
 
     private suspend fun ready(store: HistorySnapshotStore): HistorySnapshotStore.State.Ready =

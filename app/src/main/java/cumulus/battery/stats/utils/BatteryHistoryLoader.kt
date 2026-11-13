@@ -10,11 +10,18 @@ import cumulus.battery.stats.widgets.resolveAppDisplay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.TimeZone
 
 internal data class HistoryOverview(val session: HistorySessionSummary, val chart: HistoryChart)
+internal data class PreparedHistoryOverview(
+    val ready: HistorySnapshotStore.State.Ready,
+    val session: Session,
+    val overview: HistoryOverview,
+    val input: HistorySnapshot.ChartInput
+)
 
 sealed interface HistoryAnalysis {
     data class Charging(val report: ChargingAnalysisReport, val device: CurrentDeviceInfo,
@@ -43,12 +50,11 @@ internal object BatteryHistoryLoader {
 
 internal suspend fun HistorySnapshotStore.prepareOverview(
     ready: HistorySnapshotStore.State.Ready, ref: SessionRef
-): HistoryOverview? = withContext(Dispatchers.Default) {
+): PreparedHistoryOverview? = withContext(Dispatchers.Default) {
     val session = ready.snapshot.resolve(ref) ?: return@withContext null
-    val chart = historyTrace("History curve") {
-        ready.snapshot.chart(session, GetTimeStamp(), chartTail(ready, session))
-    }
-    HistoryOverview(session.summary(), chart)
+    val input = chartInput(ready, session) ?: return@withContext null
+    val chart = historyTrace("History curve") { ready.snapshot.chart(session, input) { ensureActive() } }
+    PreparedHistoryOverview(ready, session, HistoryOverview(session.summary(), chart), input)
 }
 
 internal fun loadHistoryAnalysis(context: Context, snapshot: HistorySnapshot, session: Session): HistoryAnalysis {

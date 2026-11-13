@@ -121,27 +121,48 @@ class HistorySnapshot private constructor(
     fun analysis(session: Session, now: Long = builtAt): BatteryStatsRecordAnalysis = BatteryStatsRecordAnalysis.forSession(
         session, rowsBetween(now - HISTORY_WINDOW_SECONDS, session.ref.lastTimestamp).map { it.toRecord() })
 
-    fun chart(session: Session, now: Long = builtAt, tail: List<HistorySample> = emptyList()): HistoryChart {
+    internal data class ChartInput(val baseRows: IntRange, val tail: List<HistorySample>)
+
+    internal fun chartBaseRows(session: Session, now: Long, tailStart: Long?): IntRange {
         val first = maxOf(session.ref.firstTimestamp - session.chartPadding, now - HISTORY_WINDOW_SECONDS)
-        val last = minOf(session.ref.lastTimestamp + session.chartPadding, now)
-        val nearby = rowsBetween(first, last)
-        val context = if (tail.isEmpty()) nearby else {
-            val tailStart = tail.first().timestamp
-            nearby.takeWhile { it.timestamp < tailStart } + tail
-        }
+        val last = minOf(session.ref.lastTimestamp + session.chartPadding, now,
+            tailStart?.let { it - 1 } ?: Long.MAX_VALUE)
+        return rowRange(first, last)
+    }
+
+    fun chart(session: Session, now: Long = builtAt, tail: List<HistorySample> = emptyList()): HistoryChart =
+        chart(session, ChartInput(chartBaseRows(session, now, tail.firstOrNull()?.timestamp), tail))
+
+    internal fun chart(session: Session, input: ChartInput, checkActive: () -> Unit = {}): HistoryChart {
+        val nearby = rowsIn(input.baseRows)
+        val context = if (input.tail.isEmpty()) nearby else nearby + input.tail
         val selected = session.samples + session.endpoint.copy(
             networkType = session.samples.last().networkType)
         val start = context.firstOrNull()?.timestamp ?: session.ref.firstTimestamp
         val end = context.lastOrNull()?.timestamp ?: session.ref.lastTimestamp
-        return HistoryChart(start, end, chartRuns(context, splitNetwork = false).map(::simplify),
-            selected, chartRuns(selected, splitNetwork = session.ref.kind == SessionKind.DISCHARGING).map(::simplify))
+        val contextRuns = chartRuns(context, splitNetwork = false).map {
+            checkActive()
+            simplify(it)
+        }
+        checkActive()
+        val selectedRuns = chartRuns(selected, splitNetwork = session.ref.kind == SessionKind.DISCHARGING)
+            .map {
+                checkActive()
+                simplify(it)
+            }
+        return HistoryChart(start, end, contextRuns, selected, selectedRuns)
     }
 
-    private fun rowsBetween(first: Long, last: Long): List<HistorySample> {
-        if (first > last) return emptyList()
+    private fun rowsBetween(first: Long, last: Long): List<HistorySample> = rowsIn(rowRange(first, last))
+
+    private fun rowsIn(range: IntRange): List<HistorySample> =
+        if (range.isEmpty()) emptyList() else rows.subList(range.first, range.last + 1)
+
+    private fun rowRange(first: Long, last: Long): IntRange {
+        if (first > last) return IntRange.EMPTY
         val start = rows.binarySearchBy(first) { it.timestamp }.let { if (it >= 0) it else -it - 1 }
         val end = rows.binarySearchBy(last) { it.timestamp }.let { if (it >= 0) it + 1 else -it - 1 }
-        return rows.subList(start, end)
+        return start until end
     }
 
     companion object {

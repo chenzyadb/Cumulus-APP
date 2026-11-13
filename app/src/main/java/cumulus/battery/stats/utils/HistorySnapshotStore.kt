@@ -31,7 +31,7 @@ internal class HistorySnapshotStore(
     private var readAt: Long? = null
     private var expiry: Job? = null
     private val tail = TreeMap<Long, HistorySample>()
-    private var nextOverview: HistoryOverview? = null
+    private var nextOverview: PreparedHistoryOverview? = null
 
     @Synchronized
     fun warm(): State {
@@ -42,9 +42,10 @@ internal class HistorySnapshotStore(
     }
 
     @Synchronized
-    fun current(): State {
+    fun current(): State = current(now())
+
+    private fun current(timestamp: Long): State {
         val ready = states.value as? State.Ready ?: return states.value
-        val timestamp = now()
         if (timestamp < ready.readAt || timestamp >= ready.snapshot.expiresAt) invalidate()
         return states.value
     }
@@ -76,24 +77,47 @@ internal class HistorySnapshotStore(
     }
 
     @Synchronized
-    fun handOff(ready: State.Ready, overview: HistoryOverview): Boolean {
-        if (current() !== ready) return false
-        nextOverview = overview
+    fun handOff(prepared: PreparedHistoryOverview): Boolean {
+        if (!isCurrent(prepared)) return false
+        nextOverview = prepared
         return true
     }
 
     @Synchronized
     fun takeOverview(ready: State.Ready, ref: SessionRef): HistoryOverview? {
-        if (current() !== ready) return null
-        return nextOverview?.takeIf { it.session.ref == ref }?.also { nextOverview = null }
+        val prepared = nextOverview?.takeIf { it.overview.session.ref == ref } ?: return null
+        nextOverview = null
+        return prepared.overview.takeIf { prepared.ready === ready && isCurrent(prepared) }
     }
 
     @Synchronized
-    fun chartTail(ready: State.Ready, session: Session): List<HistorySample> {
-        if (current() !== ready) return emptyList()
-        val first = maxOf(session.ref.lastTimestamp + 1, now() - HISTORY_WINDOW_SECONDS)
-        val last = minOf(session.ref.lastTimestamp + session.chartPadding, now())
-        return if (first <= last) tail.subMap(first, true, last, true).values.toList() else emptyList()
+    private fun isCurrent(prepared: PreparedHistoryOverview): Boolean {
+        val timestamp = now()
+        val ready = prepared.ready
+        if (current(timestamp) !== ready) return false
+        val session = prepared.session
+        val samples = chartTail(session, timestamp).iterator()
+        val tail = prepared.input.tail
+        val first = if (samples.hasNext()) samples.next() else null
+        if (first != tail.firstOrNull()) return false
+        if (ready.snapshot.chartBaseRows(session, timestamp, first?.timestamp) != prepared.input.baseRows) return false
+        return tail.asSequence().drop(1).all { samples.hasNext() && it == samples.next() } && !samples.hasNext()
+    }
+
+    @Synchronized
+    fun chartInput(ready: State.Ready, session: Session): HistorySnapshot.ChartInput? {
+        val timestamp = now()
+        if (current(timestamp) !== ready) return null
+        val samples = chartTail(session, timestamp).toList()
+        return HistorySnapshot.ChartInput(
+            ready.snapshot.chartBaseRows(session, timestamp, samples.firstOrNull()?.timestamp), samples
+        )
+    }
+
+    private fun chartTail(session: Session, timestamp: Long): Collection<HistorySample> {
+        val first = maxOf(session.ref.lastTimestamp + 1, timestamp - HISTORY_WINDOW_SECONDS)
+        val last = minOf(session.ref.lastTimestamp + session.chartPadding, timestamp)
+        return if (first <= last) tail.subMap(first, true, last, true).values else emptyList()
     }
 
     private fun invalidate() {

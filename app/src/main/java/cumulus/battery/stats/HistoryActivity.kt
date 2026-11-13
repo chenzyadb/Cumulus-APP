@@ -15,11 +15,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.doOnPreDraw
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import cumulus.battery.stats.ui.theme.cumulusColor
 import cumulus.battery.stats.utils.*
 import cumulus.battery.stats.widgets.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 class HistoryActivity : ComponentActivity() {
@@ -27,6 +34,11 @@ class HistoryActivity : ComponentActivity() {
     private var state: HistoryLoadState<Map<String, List<HistorySessionSummary>>> by mutableStateOf(HistoryLoadState.Loading)
     private var load: Job? = null
     private var navigation: Job? = null
+    private var prefetch: Prefetch? = null
+
+    private class Prefetch(val ready: HistorySnapshotStore.State.Ready) {
+        val jobs = mutableMapOf<SessionRef, Deferred<PreparedHistoryOverview?>>()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,6 +91,32 @@ class HistoryActivity : ComponentActivity() {
             HistorySnapshotStore.State.Failed -> HistoryLoadState.Failed
             is HistorySnapshotStore.State.Ready -> HistoryLoadState.Ready(current.data.days)
         }
+        val ready = current as? HistorySnapshotStore.State.Ready
+        if (prefetch?.ready === ready) return
+        clearPrefetch()
+        if (ready == null) return
+
+        val refs = ready.data.days.values.asSequence().flatten().take(2).map { it.ref }.toList()
+        if (refs.isEmpty()) return
+        val request = Prefetch(ready)
+        prefetch = request
+        val root = window.decorView
+        root.doOnPreDraw {
+            root.post {
+                if (prefetch === request && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                    navigation?.isActive != true && history.current() === ready
+                ) {
+                    refs.forEach { ref ->
+                        request.jobs[ref] = lifecycleScope.async { history.prepareOverview(ready, ref) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun clearPrefetch() {
+        prefetch?.jobs?.values?.forEach { it.cancel() }
+        prefetch = null
     }
 
     private fun open(ref: SessionRef) {
@@ -86,7 +124,21 @@ class HistoryActivity : ComponentActivity() {
         navigation = lifecycleScope.launch {
             val ready = history.current() as? HistorySnapshotStore.State.Ready
             if (ready != null) {
-                history.prepareOverview(ready, ref)?.let { history.handOff(ready, it) }
+                val jobs = prefetch?.takeIf { it.ready === ready }?.jobs
+                jobs?.entries?.removeAll { (candidate, job) ->
+                    val cancel = candidate != ref && !job.isCompleted
+                    if (cancel) job.cancel()
+                    cancel
+                }
+                val warmed = try {
+                    jobs?.get(ref)?.await()
+                } catch (_: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    null
+                }
+                if (warmed == null || !history.handOff(warmed)) {
+                    history.prepareOverview(ready, ref)?.let { history.handOff(it) }
+                }
             }
             startActivity(Intent(this@HistoryActivity, HistoryDetailActivity::class.java)
                 .putExtra(HistoryDetailActivity.EXTRA_SESSION, ref))
@@ -96,6 +148,7 @@ class HistoryActivity : ComponentActivity() {
     override fun onStop() {
         navigation?.cancel()
         load?.cancel()
+        clearPrefetch()
         super.onStop()
     }
 }

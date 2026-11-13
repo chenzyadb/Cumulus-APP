@@ -160,8 +160,8 @@ class HistoryDetailActivity : ComponentActivity() {
                             if (prepared == null) {
                                 state = HistoryLoadState.Unavailable
                             } else {
-                                state = HistoryLoadState.Ready(prepared)
-                                showAnalysisAfterDraw(value, prepared.session.ref)
+                                state = HistoryLoadState.Ready(prepared.overview)
+                                showAnalysisAfterDraw(value, selected)
                             }
                         }
                     }
