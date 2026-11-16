@@ -59,9 +59,8 @@ class HistoryDetailActivity : ComponentActivity() {
                         val session = detail.session
                         item {
                             HistoryCard {
+                                HistoryDateRange(session.ref.firstTimestamp, session.ref.lastTimestamp)
                                 Column(verticalArrangement = Arrangement.spacedBy((-5).dp)) {
-                                    Text("${session.firstPercentage}% → ${session.lastPercentage}%",
-                                        fontSize = 14.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                     val change = session.lastPercentage - session.firstPercentage
                                     val headline = when {
                                         session.ref.kind == SessionKind.CHARGING && change >= 0 -> "充入了${change}%的电量"
@@ -70,8 +69,9 @@ class HistoryDetailActivity : ComponentActivity() {
                                         else -> "电量回升了${change}%"
                                     }
                                     HistoryHeadline(headline)
+                                    Text("${session.firstPercentage}% → ${session.lastPercentage}%",
+                                        fontSize = 14.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                 }
-                                HistoryDateRange(session.ref.firstTimestamp, session.ref.lastTimestamp)
                             }
                         }
                         item { HistoryBatteryChart(detail.chart, session.ref.kind, session.duration) }

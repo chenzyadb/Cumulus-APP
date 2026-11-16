@@ -18,6 +18,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,6 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -361,12 +366,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun BatteryBasicInfoBar() {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(190.dp)
                 .padding(top = 10.dp)
                 .background(
                     shape = RoundedCornerShape(10.dp),
@@ -384,46 +389,28 @@ class MainActivity : ComponentActivity() {
                 lineColor = cumulusColor().blue,
                 yAxisMaxValue = 100
             )
-            Row(
-                modifier = Modifier
-                    .padding(start = 20.dp, top = 10.dp)
+            FlowRow(
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 10.dp)
                     .fillMaxWidth()
-                    .height(20.dp),
-                horizontalArrangement = Arrangement.Start,
-                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "屏幕使用",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                val blue = cumulusColor().blue
+                val segments = listOf(
+                    Triple("已使用", "${usageReport.usedPercentage}%", "，"),
+                    Triple("屏幕使用", DurationToText(usageReport.screenOnDuration), "，"),
+                    Triple("预计可用", DurationToText(usageReport.remainingUsageTime), "")
                 )
-                Text(
-                    text = DurationToText(usageReport.screenOnDuration),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = cumulusColor().blue,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = ", 预计可用",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = DurationToText(usageReport.remainingUsageTime),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = cumulusColor().blue,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                segments.forEach { (label, value, suffix) ->
+                    Text(
+                        text = buildAnnotatedString {
+                            append(label)
+                            withStyle(SpanStyle(color = blue, fontWeight = FontWeight.Medium)) { append(value) }
+                            append(suffix)
+                        },
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
     }
