@@ -4,20 +4,24 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import cumulus.battery.stats.utils.*
+import cumulus.battery.stats.ui.theme.cumulusColor
 import cumulus.battery.stats.widgets.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -59,8 +63,8 @@ class HistoryDetailActivity : ComponentActivity() {
                         val session = detail.session
                         item {
                             HistoryCard {
-                                HistoryDateRange(session.ref.firstTimestamp, session.ref.lastTimestamp)
-                                Column(verticalArrangement = Arrangement.spacedBy((-5).dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    HistoryDateRange(session.ref.firstTimestamp, session.ref.lastTimestamp)
                                     val change = session.lastPercentage - session.firstPercentage
                                     val headline = when {
                                         session.ref.kind == SessionKind.CHARGING && change >= 0 -> "充入了${change}%的电量"
@@ -68,9 +72,16 @@ class HistoryDetailActivity : ComponentActivity() {
                                         change <= 0 -> "使用了${-change}%的电量"
                                         else -> "电量回升了${change}%"
                                     }
-                                    HistoryHeadline(headline)
-                                    Text("${session.firstPercentage}% → ${session.lastPercentage}%",
-                                        fontSize = 14.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        HistoryHeadline(headline)
+                                        val dark = isSystemInDarkTheme()
+                                        Text("${session.firstPercentage}% → ${session.lastPercentage}%",
+                                            modifier = Modifier.background(
+                                                if (dark) Color(0xFF203B60) else Color(0xFFE7F1FF), CircleShape
+                                            ).padding(horizontal = 10.dp, vertical = 3.dp),
+                                            fontSize = 14.sp, color = if (dark) Color(0xFF81B5FF) else cumulusColor().blue,
+                                            fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    }
                                 }
                             }
                         }

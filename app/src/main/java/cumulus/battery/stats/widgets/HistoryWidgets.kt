@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -110,7 +111,7 @@ fun HistoryHeadline(text: String) {
             (low / 4f).sp
         }
         Text(text, modifier = Modifier.offset(x = (-3).dp), style = style, fontSize = fontSize, maxLines = 1, softWrap = false,
-            color = cumulusColor().blue)
+            color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -129,6 +130,6 @@ fun HistoryDateRange(start: Long, end: Long) {
             range.substringAfter('~').contains('月') -> range.replace("~", "\n~")
             else -> range.replaceFirst(' ', '\n')
         }
-        Text(dateText, style = style, color = MaterialTheme.colorScheme.secondary)
+        Text(dateText, style = style, color = Color(0xFF737479))
     }
 }
