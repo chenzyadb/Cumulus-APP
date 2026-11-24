@@ -4,24 +4,16 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import cumulus.battery.stats.utils.*
-import cumulus.battery.stats.ui.theme.cumulusColor
 import cumulus.battery.stats.widgets.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -74,13 +66,12 @@ class HistoryDetailActivity : ComponentActivity() {
                                     }
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         HistoryHeadline(headline)
-                                        val dark = isSystemInDarkTheme()
-                                        Text("${session.firstPercentage}% → ${session.lastPercentage}%",
-                                            modifier = Modifier.background(
-                                                if (dark) Color(0xFF203B60) else Color(0xFFE7F1FF), CircleShape
-                                            ).padding(horizontal = 10.dp, vertical = 3.dp),
-                                            fontSize = 14.sp, color = if (dark) Color(0xFF81B5FF) else cumulusColor().blue,
-                                            fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                        HistoryLevelBadge(
+                                            session.ref.kind,
+                                            session.firstPercentage,
+                                            session.lastPercentage,
+                                            modifier = Modifier.offset(x = (-3).dp)
+                                        )
                                     }
                                 }
                             }
