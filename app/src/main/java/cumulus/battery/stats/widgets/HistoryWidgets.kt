@@ -194,6 +194,7 @@ fun HistoryDetailHeader(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HistorySessionRow(
     session: HistorySessionSummary,
@@ -215,9 +216,9 @@ internal fun HistorySessionRow(
                 Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = historySessionTitle(
@@ -225,7 +226,7 @@ internal fun HistorySessionRow(
                             session.firstPercentage,
                             session.lastPercentage
                         ),
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.align(Alignment.CenterVertically),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
@@ -236,6 +237,7 @@ internal fun HistorySessionRow(
                         session.ref.kind,
                         session.firstPercentage,
                         session.lastPercentage,
+                        modifier = Modifier.align(Alignment.CenterVertically),
                         compact = true
                     )
                 }
@@ -248,7 +250,7 @@ internal fun HistorySessionRow(
                     ),
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.secondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
