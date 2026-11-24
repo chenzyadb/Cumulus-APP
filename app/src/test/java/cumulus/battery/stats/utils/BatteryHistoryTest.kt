@@ -2,6 +2,7 @@ package cumulus.battery.stats.utils
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.Calendar
 import java.util.TimeZone
 
 class BatteryHistoryTest {
@@ -116,15 +117,89 @@ class BatteryHistoryTest {
         assertTrue(chart.selectedRuns.flatten().any { it.timestamp == 2102L })
         assertTrue(chart.selectedRuns.flatten().size < rows.size)
     }
-    @Test fun listHidesOnlySubminuteSessionsWithEqualEndpointLevels() {
-        for (duration in listOf(59L, 60L)) {
+    @Test fun shortZeroChangeOnlyMatchesEqualLevelUnderTenMinutes() {
+        for (duration in listOf(599L, 600L)) {
             for (endLevel in listOf(49, 50)) {
                 val data = snapshot(row(100, event = 2), row(100 + duration, 1, 1, percentage = endLevel))
-                val session = data.sessions.single()
-                assertEquals(duration >= 60 || endLevel != 50, session.visibleInHistory)
-                assertEquals(session, data.resolve(session.ref))
+                val summary = data.sessions.single().summary()
+                assertEquals(duration < 600L && endLevel == 50, summary.isShortZeroChange)
+                assertEquals(data.sessions.single(), data.resolve(summary.ref))
             }
         }
+    }
+
+    @Test fun historySessionGroupsFiltersAndCountsShortZeroChangeSessions() {
+        val data = snapshot(
+            row(100, connected = 0, event = 2, percentage = 80),
+            row(400, connected = 1, event = 1, percentage = 80),
+            row(1100, connected = 0, event = 2, percentage = 80),
+            row(1500, connected = 1, event = 1, percentage = 79),
+            now = 2000
+        )
+        val unfiltered = HistoryData(data).sessions
+        assertEquals(3, unfiltered.size)
+
+        val filtered = historySessionGroups(unfiltered, hideShortZeroChange = true) { "day-$it" }
+        assertEquals(3, filtered.totalCount)
+        assertEquals(1, filtered.hiddenCount)
+        assertEquals(listOf(1100L, 400L), filtered.groups.values.flatten().map { it.ref.firstTimestamp })
+
+        val shownAll = historySessionGroups(unfiltered, hideShortZeroChange = false) { "day-$it" }
+        assertEquals(3, shownAll.totalCount)
+        assertEquals(0, shownAll.hiddenCount)
+        assertEquals(listOf(1100L, 400L, 100L), shownAll.groups.values.flatten().map { it.ref.firstTimestamp })
+    }
+
+    @Test fun historySessionTitleFormatsAllDeltaDirections() {
+        assertEquals("充入 25%", historySessionTitle(SessionKind.CHARGING, 20, 45))
+        assertEquals("回落 3%", historySessionTitle(SessionKind.CHARGING, 45, 42))
+        assertEquals("充电 0%", historySessionTitle(SessionKind.CHARGING, 50, 50))
+        assertEquals("使用 18%", historySessionTitle(SessionKind.DISCHARGING, 80, 62))
+        assertEquals("回升 2%", historySessionTitle(SessionKind.DISCHARGING, 60, 62))
+        assertEquals("放电 0%", historySessionTitle(SessionKind.DISCHARGING, 60, 60))
+    }
+
+    private fun utcSeconds(year: Int, month: Int, day: Int, hour: Int = 0, minute: Int = 0): Long =
+        Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(year, month - 1, day, hour, minute, 0)
+        }.timeInMillis / 1000
+
+    @Test fun historyDayHeadingFormatsRelativeDatesAndTimeZones() {
+        val shanghai = TimeZone.getTimeZone("Asia/Shanghai")
+        val utc = TimeZone.getTimeZone("UTC")
+        val jan1NoonUtc = utcSeconds(2026, 1, 1, 12, 0)
+        val dec31LateUtc = utcSeconds(2025, 12, 31, 23, 0)
+        val dec30NoonUtc = utcSeconds(2025, 12, 30, 12, 0)
+        val nov15NoonUtc = utcSeconds(2025, 11, 15, 12, 0)
+        val mar5NoonUtc = utcSeconds(2026, 3, 5, 12, 0)
+        val feb10NoonUtc = utcSeconds(2026, 2, 10, 12, 0)
+
+        assertEquals("今天", historyDayHeading(jan1NoonUtc - 3600, jan1NoonUtc, true, shanghai))
+        assertEquals("昨天", historyDayHeading(dec31LateUtc, jan1NoonUtc, true, shanghai))
+        assertEquals("今天", historyDayHeading(dec31LateUtc, jan1NoonUtc, false, shanghai))
+        assertEquals("2025年12月30日", historyDayHeading(dec30NoonUtc, jan1NoonUtc, true, utc))
+        assertEquals("2025年11月15日", historyDayHeading(nov15NoonUtc, jan1NoonUtc, true, utc))
+        assertEquals("2月10日", historyDayHeading(feb10NoonUtc, mar5NoonUtc, true, utc))
+    }
+
+    @Test fun historySessionTimeRangeFormatsSameNextAndMultiDaySpans() {
+        val shanghai = TimeZone.getTimeZone("Asia/Shanghai")
+        val utc = TimeZone.getTimeZone("UTC")
+        assertEquals(
+            "20:20 ~ 21:30",
+            historySessionTimeRange(utcSeconds(2026, 1, 1, 20, 20), utcSeconds(2026, 1, 1, 21, 30), true, utc)
+        )
+
+        val startNext = utcSeconds(2026, 1, 1, 23, 50)
+        val endNext = utcSeconds(2026, 1, 2, 1, 15)
+        assertEquals("23:50 ~ 次日 01:15", historySessionTimeRange(startNext, endNext, true, shanghai))
+        assertEquals("07:50 ~ 09:15", historySessionTimeRange(startNext, endNext, false, shanghai))
+
+        assertEquals(
+            "1月1日 10:00 ~ 1月3日 14:20",
+            historySessionTimeRange(utcSeconds(2026, 1, 1, 10, 0), utcSeconds(2026, 1, 3, 14, 20), true, utc)
+        )
     }
 
     @Test fun onlyOneReportedTransportCanIdentifyUnderlyingNetwork() {

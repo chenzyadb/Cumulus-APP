@@ -1,7 +1,6 @@
 package cumulus.battery.stats.utils
 
 import android.content.Context
-import android.os.Build
 import android.os.Trace
 import cumulus.battery.stats.widgets.AppDisplay
 import cumulus.battery.stats.widgets.CurrentDeviceInfo
@@ -12,8 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.util.Date
-import java.util.TimeZone
 
 internal data class HistoryOverview(val session: HistorySessionSummary, val chart: HistoryChart)
 internal data class PreparedHistoryOverview(
@@ -40,9 +37,7 @@ internal object BatteryHistoryLoader {
                 BatteryDataSQLHelper(appContext).use { it.readHistory(now) }
             }
             historyTrace("History sessions") {
-                val formatter = historyFormatter(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P,
-                    TimeZone.getDefault(), "yyyy-MM-dd")
-                HistoryData(HistorySnapshot.build(records, now)) { formatter.format(Date(it * 1000)) }
+                HistoryData(HistorySnapshot.build(records, now))
             }
         }.also { store = it }
     }

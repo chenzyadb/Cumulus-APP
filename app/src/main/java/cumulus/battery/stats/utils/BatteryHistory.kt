@@ -7,6 +7,7 @@ import java.io.Serializable
 import java.security.MessageDigest
 import java.security.DigestOutputStream
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -72,7 +73,6 @@ data class SessionRef(
 data class Session(val ref: SessionRef, val samples: List<HistorySample>, val endpoint: HistorySample) {
     val duration: Long get() = ref.lastTimestamp - ref.firstTimestamp
     internal val chartPadding: Long get() = (duration / 4).coerceIn(1L, HISTORY_CHART_MAX_PADDING)
-    val visibleInHistory: Boolean get() = duration >= 60 || samples.first().percentage != endpoint.percentage
 }
 
 class HistoryChart(val start: Long, val end: Long,
@@ -96,13 +96,32 @@ internal data class HistorySessionSummary(val ref: SessionRef, val firstPercenta
     val duration: Long get() = ref.lastTimestamp - ref.firstTimestamp
 }
 
+internal val HistorySessionSummary.isShortZeroChange: Boolean
+    get() = firstPercentage == lastPercentage && duration < 10 * 60L
+
 internal fun Session.summary() = HistorySessionSummary(ref, samples.first().percentage, endpoint.percentage)
 
-internal class HistoryData(val snapshot: HistorySnapshot, dayLabel: (Long) -> String) {
-    val days = snapshot.sessions.asReversed().asSequence()
-        .filter { it.visibleInHistory }
-        .map(Session::summary)
-        .groupBy { dayLabel(it.ref.firstTimestamp) }
+internal class HistoryData(val snapshot: HistorySnapshot) {
+    val sessions: List<HistorySessionSummary> = snapshot.sessions.asReversed().map(Session::summary)
+}
+
+internal data class HistoryListPresentation(
+    val groups: Map<String, List<HistorySessionSummary>>,
+    val totalCount: Int,
+    val hiddenCount: Int
+)
+
+internal fun historySessionGroups(
+    sessions: List<HistorySessionSummary>,
+    hideShortZeroChange: Boolean,
+    dayLabel: (Long) -> String
+): HistoryListPresentation {
+    val visible = if (hideShortZeroChange) sessions.filterNot { it.isShortZeroChange } else sessions
+    return HistoryListPresentation(
+        groups = visible.groupBy { dayLabel(it.ref.firstTimestamp) },
+        totalCount = sessions.size,
+        hiddenCount = sessions.size - visible.size
+    )
 }
 
 class HistorySnapshot private constructor(
@@ -294,4 +313,58 @@ fun historyTickTimes(start: Long, end: Long): List<Long> =
 fun historyRange(start: Long, end: Long, label: (Long, String) -> String): String {
     val sameDay = label(start, "yyyyMMdd") == label(end, "yyyyMMdd")
     return label(start, "M月d日 HH:mm") + "~" + label(end, if (sameDay) "HH:mm" else "M月d日 HH:mm")
+}
+
+fun historySessionTitle(kind: SessionKind, firstPercentage: Int, lastPercentage: Int): String {
+    val delta = lastPercentage - firstPercentage
+    return when (kind) {
+        SessionKind.CHARGING -> when {
+            delta > 0 -> "充入 ${delta}%"
+            delta < 0 -> "回落 ${-delta}%"
+            else -> "充电 0%"
+        }
+        SessionKind.DISCHARGING -> when {
+            delta < 0 -> "使用 ${-delta}%"
+            delta > 0 -> "回升 ${delta}%"
+            else -> "放电 0%"
+        }
+    }
+}
+
+private fun historyCalendar(timestamp: Long, wallClockEncoding: Boolean, zone: TimeZone): Calendar =
+    Calendar.getInstance(if (wallClockEncoding) TimeZone.getTimeZone("UTC") else zone).apply {
+        timeInMillis = timestamp * 1000
+    }
+
+private fun Calendar.isSameDay(other: Calendar): Boolean =
+    get(Calendar.ERA) == other.get(Calendar.ERA) &&
+        get(Calendar.YEAR) == other.get(Calendar.YEAR) &&
+        get(Calendar.DAY_OF_YEAR) == other.get(Calendar.DAY_OF_YEAR)
+
+fun historyDayHeading(timestamp: Long, now: Long, wallClockEncoding: Boolean, zone: TimeZone): String {
+    val target = historyCalendar(timestamp, wallClockEncoding, zone)
+    val today = historyCalendar(now, wallClockEncoding, zone)
+    if (target.isSameDay(today)) return "今天"
+    val yesterday = (today.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+    if (target.isSameDay(yesterday)) return "昨天"
+    val month = target.get(Calendar.MONTH) + 1
+    val day = target.get(Calendar.DAY_OF_MONTH)
+    return if (target.get(Calendar.YEAR) == today.get(Calendar.YEAR)) {
+        "${month}月${day}日"
+    } else {
+        "${target.get(Calendar.YEAR)}年${month}月${day}日"
+    }
+}
+
+fun historySessionTimeRange(start: Long, end: Long, wallClockEncoding: Boolean, zone: TimeZone): String {
+    val startCal = historyCalendar(start, wallClockEncoding, zone)
+    val endCal = historyCalendar(end, wallClockEncoding, zone)
+    if (startCal.isSameDay(endCal)) {
+        return "${historyTime(start, wallClockEncoding, zone, "HH:mm")} ~ ${historyTime(end, wallClockEncoding, zone, "HH:mm")}"
+    }
+    val nextDay = (startCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+    if (endCal.isSameDay(nextDay)) {
+        return "${historyTime(start, wallClockEncoding, zone, "HH:mm")} ~ 次日 ${historyTime(end, wallClockEncoding, zone, "HH:mm")}"
+    }
+    return "${historyTime(start, wallClockEncoding, zone, "M月d日 HH:mm")} ~ ${historyTime(end, wallClockEncoding, zone, "M月d日 HH:mm")}"
 }

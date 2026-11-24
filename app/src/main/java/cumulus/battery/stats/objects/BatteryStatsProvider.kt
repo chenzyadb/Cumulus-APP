@@ -195,6 +195,12 @@ object BatteryStatsProvider {
         }
     }
 
+    fun setHistoryFilterEnabled(enabled: Boolean) {
+        sharedPreferences?.edit {
+            putBoolean("historyFilterShortZero", enabled)
+        }
+    }
+
     fun isDualBattery(): Boolean {
         if (sharedPreferences != null) {
             return sharedPreferences!!.getBoolean("dualBattery", false)
@@ -226,6 +232,13 @@ object BatteryStatsProvider {
     fun isPreciseCurrent(): Boolean {
         if (sharedPreferences != null) {
             return sharedPreferences!!.getBoolean("preciseCurrent", true)
+        }
+        return true
+    }
+
+    fun isHistoryFilterEnabled(): Boolean {
+        if (sharedPreferences != null) {
+            return sharedPreferences!!.getBoolean("historyFilterShortZero", true)
         }
         return true
     }

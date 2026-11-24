@@ -167,7 +167,7 @@ class HistorySnapshotStoreTest {
     ) {
         val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         try {
-            block(HistorySnapshotStore(scope, time::get) { now -> HistoryData(read(now)) { "day" } })
+            block(HistorySnapshotStore(scope, time::get) { now -> HistoryData(read(now)) })
         } finally {
             scope.cancel()
         }
