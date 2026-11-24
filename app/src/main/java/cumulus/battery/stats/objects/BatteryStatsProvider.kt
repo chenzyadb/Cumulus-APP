@@ -165,81 +165,36 @@ object BatteryStatsProvider {
         return 0
     }
 
-    fun setDualBattery(dualBattery: Boolean) {
+    private fun getBoolean(key: String, default: Boolean): Boolean =
+        sharedPreferences?.getBoolean(key, default) ?: default
+
+    private fun setBoolean(key: String, value: Boolean) {
         sharedPreferences?.edit {
-            putBoolean("dualBattery", dualBattery)
+            putBoolean(key, value)
         }
     }
 
-    fun setCurrentUnitUA(currentUnitUA: Boolean) {
-        sharedPreferences?.edit {
-            putBoolean("currentUnitUA", currentUnitUA)
-        }
-    }
+    fun setDualBattery(dualBattery: Boolean) = setBoolean("dualBattery", dualBattery)
 
-    fun setCurrentReverse(currentReverse: Boolean) {
-        sharedPreferences?.edit {
-            putBoolean("currentReverse", currentReverse)
-        }
-    }
+    fun setCurrentUnitUA(currentUnitUA: Boolean) = setBoolean("currentUnitUA", currentUnitUA)
 
-    fun setCurrentAdjusted(currentAdjusted: Boolean) {
-        sharedPreferences?.edit {
-            putBoolean("currentAdjusted", currentAdjusted)
-        }
-    }
+    fun setCurrentReverse(currentReverse: Boolean) = setBoolean("currentReverse", currentReverse)
 
-    fun setPreciseCurrent(preciseCurrent: Boolean) {
-        sharedPreferences?.edit {
-            putBoolean("preciseCurrent", preciseCurrent)
-        }
-    }
+    fun setCurrentAdjusted(currentAdjusted: Boolean) = setBoolean("currentAdjusted", currentAdjusted)
 
-    fun setHistoryFilterEnabled(enabled: Boolean) {
-        sharedPreferences?.edit {
-            putBoolean("historyFilterShortZero", enabled)
-        }
-    }
+    fun setPreciseCurrent(preciseCurrent: Boolean) = setBoolean("preciseCurrent", preciseCurrent)
 
-    fun isDualBattery(): Boolean {
-        if (sharedPreferences != null) {
-            return sharedPreferences!!.getBoolean("dualBattery", false)
-        }
-        return false
-    }
+    fun setHistoryFilterEnabled(enabled: Boolean) = setBoolean("historyFilterShortZero", enabled)
 
-    fun isCurrentUnitUA(): Boolean {
-        if (sharedPreferences != null) {
-            return sharedPreferences!!.getBoolean("currentUnitUA", false)
-        }
-        return false
-    }
+    fun isDualBattery(): Boolean = getBoolean("dualBattery", false)
 
-    fun isCurrentReverse(): Boolean {
-        if (sharedPreferences != null) {
-            return sharedPreferences!!.getBoolean("currentReverse", false)
-        }
-        return false
-    }
+    fun isCurrentUnitUA(): Boolean = getBoolean("currentUnitUA", false)
 
-    fun isCurrentAdjusted(): Boolean {
-        if (sharedPreferences != null) {
-            return sharedPreferences!!.getBoolean("currentAdjusted", false)
-        }
-        return false
-    }
+    fun isCurrentReverse(): Boolean = getBoolean("currentReverse", false)
 
-    fun isPreciseCurrent(): Boolean {
-        if (sharedPreferences != null) {
-            return sharedPreferences!!.getBoolean("preciseCurrent", true)
-        }
-        return true
-    }
+    fun isCurrentAdjusted(): Boolean = getBoolean("currentAdjusted", false)
 
-    fun isHistoryFilterEnabled(): Boolean {
-        if (sharedPreferences != null) {
-            return sharedPreferences!!.getBoolean("historyFilterShortZero", true)
-        }
-        return true
-    }
+    fun isPreciseCurrent(): Boolean = getBoolean("preciseCurrent", true)
+
+    fun isHistoryFilterEnabled(): Boolean = getBoolean("historyFilterShortZero", true)
 }

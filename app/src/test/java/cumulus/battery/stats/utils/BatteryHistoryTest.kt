@@ -128,6 +128,26 @@ class BatteryHistoryTest {
         }
     }
 
+    @Test fun visibleHistorySessionsFiltersShortZeroChangeSessions() {
+        val data = snapshot(
+            row(100, connected = 0, event = 2, percentage = 80),
+            row(400, connected = 1, event = 1, percentage = 80),
+            row(1100, connected = 0, event = 2, percentage = 80),
+            row(1500, connected = 1, event = 1, percentage = 79),
+            now = 2000
+        )
+        val unfiltered = HistoryData(data).sessions
+        assertEquals(3, unfiltered.size)
+        assertEquals(
+            listOf(1100L, 400L),
+            visibleHistorySessions(unfiltered, hideShortZeroChange = true).map { it.ref.firstTimestamp }
+        )
+        assertEquals(
+            listOf(1100L, 400L, 100L),
+            visibleHistorySessions(unfiltered, hideShortZeroChange = false).map { it.ref.firstTimestamp }
+        )
+    }
+
     @Test fun historySessionGroupsFiltersAndCountsShortZeroChangeSessions() {
         val data = snapshot(
             row(100, connected = 0, event = 2, percentage = 80),
@@ -140,12 +160,10 @@ class BatteryHistoryTest {
         assertEquals(3, unfiltered.size)
 
         val filtered = historySessionGroups(unfiltered, hideShortZeroChange = true) { "day-$it" }
-        assertEquals(3, filtered.totalCount)
         assertEquals(1, filtered.hiddenCount)
         assertEquals(listOf(1100L, 400L), filtered.groups.values.flatten().map { it.ref.firstTimestamp })
 
         val shownAll = historySessionGroups(unfiltered, hideShortZeroChange = false) { "day-$it" }
-        assertEquals(3, shownAll.totalCount)
         assertEquals(0, shownAll.hiddenCount)
         assertEquals(listOf(1100L, 400L, 100L), shownAll.groups.values.flatten().map { it.ref.firstTimestamp })
     }
@@ -157,6 +175,15 @@ class BatteryHistoryTest {
         assertEquals("使用 18%", historySessionTitle(SessionKind.DISCHARGING, 80, 62))
         assertEquals("回升 2%", historySessionTitle(SessionKind.DISCHARGING, 60, 62))
         assertEquals("放电 0%", historySessionTitle(SessionKind.DISCHARGING, 60, 60))
+    }
+
+    @Test fun historySessionHeadlineFormatsAllDeltaDirections() {
+        assertEquals("充入了25%的电量", historySessionHeadline(SessionKind.CHARGING, 20, 45))
+        assertEquals("电量回落了3%", historySessionHeadline(SessionKind.CHARGING, 45, 42))
+        assertEquals("充入了0%的电量", historySessionHeadline(SessionKind.CHARGING, 50, 50))
+        assertEquals("使用了18%的电量", historySessionHeadline(SessionKind.DISCHARGING, 80, 62))
+        assertEquals("电量回升了2%", historySessionHeadline(SessionKind.DISCHARGING, 60, 62))
+        assertEquals("使用了0%的电量", historySessionHeadline(SessionKind.DISCHARGING, 60, 60))
     }
 
     private fun utcSeconds(year: Int, month: Int, day: Int, hour: Int = 0, minute: Int = 0): Long =

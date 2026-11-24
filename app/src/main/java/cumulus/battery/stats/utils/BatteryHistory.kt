@@ -105,9 +105,14 @@ internal class HistoryData(val snapshot: HistorySnapshot) {
     val sessions: List<HistorySessionSummary> = snapshot.sessions.asReversed().map(Session::summary)
 }
 
+internal fun visibleHistorySessions(
+    sessions: List<HistorySessionSummary>,
+    hideShortZeroChange: Boolean
+): List<HistorySessionSummary> =
+    if (hideShortZeroChange) sessions.filterNot { it.isShortZeroChange } else sessions
+
 internal data class HistoryListPresentation(
     val groups: Map<String, List<HistorySessionSummary>>,
-    val totalCount: Int,
     val hiddenCount: Int
 )
 
@@ -116,10 +121,9 @@ internal fun historySessionGroups(
     hideShortZeroChange: Boolean,
     dayLabel: (Long) -> String
 ): HistoryListPresentation {
-    val visible = if (hideShortZeroChange) sessions.filterNot { it.isShortZeroChange } else sessions
+    val visible = visibleHistorySessions(sessions, hideShortZeroChange)
     return HistoryListPresentation(
         groups = visible.groupBy { dayLabel(it.ref.firstTimestamp) },
-        totalCount = sessions.size,
         hiddenCount = sessions.size - visible.size
     )
 }
@@ -315,19 +319,23 @@ fun historyRange(start: Long, end: Long, label: (Long, String) -> String): Strin
     return label(start, "M月d日 HH:mm") + "~" + label(end, if (sameDay) "HH:mm" else "M月d日 HH:mm")
 }
 
+private fun directedSessionDelta(kind: SessionKind, firstPercentage: Int, lastPercentage: Int): Int =
+    if (kind == SessionKind.CHARGING) lastPercentage - firstPercentage else firstPercentage - lastPercentage
+
 fun historySessionTitle(kind: SessionKind, firstPercentage: Int, lastPercentage: Int): String {
-    val delta = lastPercentage - firstPercentage
-    return when (kind) {
-        SessionKind.CHARGING -> when {
-            delta > 0 -> "充入 ${delta}%"
-            delta < 0 -> "回落 ${-delta}%"
-            else -> "充电 0%"
-        }
-        SessionKind.DISCHARGING -> when {
-            delta < 0 -> "使用 ${-delta}%"
-            delta > 0 -> "回升 ${delta}%"
-            else -> "放电 0%"
-        }
+    val delta = directedSessionDelta(kind, firstPercentage, lastPercentage)
+    return when {
+        delta > 0 -> if (kind == SessionKind.CHARGING) "充入 ${delta}%" else "使用 ${delta}%"
+        delta < 0 -> if (kind == SessionKind.CHARGING) "回落 ${-delta}%" else "回升 ${-delta}%"
+        else -> if (kind == SessionKind.CHARGING) "充电 0%" else "放电 0%"
+    }
+}
+
+fun historySessionHeadline(kind: SessionKind, firstPercentage: Int, lastPercentage: Int): String {
+    val delta = directedSessionDelta(kind, firstPercentage, lastPercentage)
+    return when {
+        delta >= 0 -> if (kind == SessionKind.CHARGING) "充入了${delta}%的电量" else "使用了${delta}%的电量"
+        else -> if (kind == SessionKind.CHARGING) "电量回落了${-delta}%" else "电量回升了${-delta}%"
     }
 }
 
@@ -340,6 +348,22 @@ private fun Calendar.isSameDay(other: Calendar): Boolean =
     get(Calendar.ERA) == other.get(Calendar.ERA) &&
         get(Calendar.YEAR) == other.get(Calendar.YEAR) &&
         get(Calendar.DAY_OF_YEAR) == other.get(Calendar.DAY_OF_YEAR)
+
+private fun Calendar.formatHourMinute(): String = String.format(
+    Locale.getDefault(),
+    "%02d:%02d",
+    get(Calendar.HOUR_OF_DAY),
+    get(Calendar.MINUTE)
+)
+
+private fun Calendar.formatMonthDayHourMinute(): String = String.format(
+    Locale.getDefault(),
+    "%d月%d日 %02d:%02d",
+    get(Calendar.MONTH) + 1,
+    get(Calendar.DAY_OF_MONTH),
+    get(Calendar.HOUR_OF_DAY),
+    get(Calendar.MINUTE)
+)
 
 fun historyDayHeading(timestamp: Long, now: Long, wallClockEncoding: Boolean, zone: TimeZone): String {
     val target = historyCalendar(timestamp, wallClockEncoding, zone)
@@ -360,11 +384,11 @@ fun historySessionTimeRange(start: Long, end: Long, wallClockEncoding: Boolean, 
     val startCal = historyCalendar(start, wallClockEncoding, zone)
     val endCal = historyCalendar(end, wallClockEncoding, zone)
     if (startCal.isSameDay(endCal)) {
-        return "${historyTime(start, wallClockEncoding, zone, "HH:mm")} ~ ${historyTime(end, wallClockEncoding, zone, "HH:mm")}"
+        return "${startCal.formatHourMinute()} ~ ${endCal.formatHourMinute()}"
     }
     val nextDay = (startCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
     if (endCal.isSameDay(nextDay)) {
-        return "${historyTime(start, wallClockEncoding, zone, "HH:mm")} ~ 次日 ${historyTime(end, wallClockEncoding, zone, "HH:mm")}"
+        return "${startCal.formatHourMinute()} ~ 次日 ${endCal.formatHourMinute()}"
     }
-    return "${historyTime(start, wallClockEncoding, zone, "M月d日 HH:mm")} ~ ${historyTime(end, wallClockEncoding, zone, "M月d日 HH:mm")}"
+    return "${startCal.formatMonthDayHourMinute()} ~ ${endCal.formatMonthDayHourMinute()}"
 }

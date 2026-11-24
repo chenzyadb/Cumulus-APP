@@ -4,7 +4,6 @@ import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -19,6 +18,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -58,7 +63,7 @@ fun HistoryPage(
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Scaffold(topBar = {
                 Row(
-                    Modifier.padding(top = 10.dp, start = 10.dp, end = 20.dp).height(50.dp).fillMaxWidth(),
+                    Modifier.padding(top = 10.dp, start = 10.dp, end = 20.dp).defaultMinSize(minHeight = 50.dp).fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = onBack, modifier = Modifier.size(50.dp), shape = RoundedCornerShape(10.dp)) {
@@ -97,20 +102,17 @@ fun HistoryPage(
 
 @Composable
 fun HistoryFilterChip(enabled: Boolean, onToggle: () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val background = when {
-        enabled && dark -> Color(0xFF203B60)
-        enabled -> Color(0xFFE7F1FF)
-        else -> MaterialTheme.colorScheme.surface
-    }
-    val contentColor = when {
-        enabled && dark -> Color(0xFF81B5FF)
-        enabled -> cumulusColor().blue
-        else -> MaterialTheme.colorScheme.secondary
-    }
+    val colors = cumulusColor()
+    val background = if (enabled) colors.badgeBlueBg else MaterialTheme.colorScheme.surface
+    val contentColor = if (enabled) colors.badgeBlueFg else MaterialTheme.colorScheme.secondary
     val border = if (enabled) null else BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary)
     Surface(
         onClick = onToggle,
+        modifier = Modifier.semantics {
+            role = Role.Switch
+            toggleableState = ToggleableState(enabled)
+            contentDescription = "过滤短时无变化记录"
+        },
         shape = CircleShape,
         color = background,
         border = border
@@ -146,18 +148,10 @@ fun HistoryLevelBadge(
     modifier: Modifier = Modifier,
     compact: Boolean = false
 ) {
-    val dark = isSystemInDarkTheme()
+    val colors = cumulusColor()
     val (background, contentColor) = when (kind) {
-        SessionKind.CHARGING -> if (dark) {
-            Color(0xFF193826) to Color(0xFF6DD595)
-        } else {
-            Color(0xFFE7F6EC) to Color(0xFF1E7E45)
-        }
-        SessionKind.DISCHARGING -> if (dark) {
-            Color(0xFF203B60) to Color(0xFF81B5FF)
-        } else {
-            Color(0xFFE7F1FF) to cumulusColor().blue
-        }
+        SessionKind.CHARGING -> colors.badgeGreenBg to colors.badgeGreenFg
+        SessionKind.DISCHARGING -> colors.badgeBlueBg to colors.badgeBlueFg
     }
     val text = buildAnnotatedString {
         append("${firstPercentage}% ")
@@ -180,6 +174,103 @@ fun HistoryLevelBadge(
         maxLines = 1,
         softWrap = false
     )
+}
+
+@Composable
+fun HistoryDetailHeader(
+    headline: String,
+    kind: SessionKind,
+    firstPercentage: Int,
+    lastPercentage: Int
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        HistoryHeadline(headline)
+        HistoryLevelBadge(
+            kind = kind,
+            firstPercentage = firstPercentage,
+            lastPercentage = lastPercentage,
+            modifier = Modifier.offset(x = (-3).dp)
+        )
+    }
+}
+
+@Composable
+internal fun HistorySessionRow(
+    session: HistorySessionSummary,
+    wallClockEncoding: Boolean,
+    zone: TimeZone,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = historySessionTitle(
+                            session.ref.kind,
+                            session.firstPercentage,
+                            session.lastPercentage
+                        ),
+                        modifier = Modifier.weight(1f, fill = false),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    HistoryLevelBadge(
+                        session.ref.kind,
+                        session.firstPercentage,
+                        session.lastPercentage,
+                        compact = true
+                    )
+                }
+                Text(
+                    text = historySessionTimeRange(
+                        session.ref.firstTimestamp,
+                        session.ref.lastTimestamp,
+                        wallClockEncoding,
+                        zone
+                    ),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = DurationToText(session.duration),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1
+                )
+                Image(
+                    painterResource(R.drawable.arrow_forward),
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    alpha = 0.7f
+                )
+            }
+        }
+    }
 }
 
 @Composable

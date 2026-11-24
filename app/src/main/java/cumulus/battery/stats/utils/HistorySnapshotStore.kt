@@ -84,11 +84,15 @@ internal class HistorySnapshotStore(
     }
 
     @Synchronized
-    fun takeOverview(ready: State.Ready, ref: SessionRef): HistoryOverview? {
+    fun takePreparedOverview(ready: State.Ready, ref: SessionRef): PreparedHistoryOverview? {
         val prepared = nextOverview?.takeIf { it.overview.session.ref == ref } ?: return null
         nextOverview = null
-        return prepared.overview.takeIf { prepared.ready === ready && isCurrent(prepared) }
+        return prepared.takeIf { prepared.ready === ready && isCurrent(prepared) }
     }
+
+    @Synchronized
+    fun takeOverview(ready: State.Ready, ref: SessionRef): HistoryOverview? =
+        takePreparedOverview(ready, ref)?.overview
 
     @Synchronized
     private fun isCurrent(prepared: PreparedHistoryOverview): Boolean {
