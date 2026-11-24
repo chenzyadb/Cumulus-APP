@@ -26,10 +26,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -138,7 +140,6 @@ class MainActivity : ComponentActivity() {
                             BackgroundServiceHint()
                             AdjustCurrentHint()
                             BatteryBasicInfoBar()
-                            PowerConsumptionAnalysisButton()
                             ChargingProcessButton()
                             HistoryButton()
                             AdditionalFunctionButton()
@@ -369,65 +370,79 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun BatteryBasicInfoBar() {
-        Column(
+        Surface(
+            onClick = {
+                startActivity(Intent(applicationContext, PowerConsumptionAnalysisActivity::class.java))
+            },
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 10.dp)
-                .background(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surface
-                ),
-            verticalArrangement = Arrangement.Top,
-            horizontalAlignment = Alignment.Start
         ) {
-            SingleLineChart(
-                dataPointList = usageReport.percentageDataPoints,
-                modifier = Modifier
-                    .padding(start = 20.dp, end = 20.dp, top = 20.dp)
-                    .height(120.dp)
-                    .fillMaxWidth(),
-                lineColor = cumulusColor().blue,
-                yAxisMaxValue = 100
-            )
-            FlowRow(
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 10.dp)
-                    .fillMaxWidth()
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.Top,
+                horizontalAlignment = Alignment.Start
             ) {
-                val blue = cumulusColor().blue
-                val segments = listOf(
-                    Triple("已使用", "${usageReport.usedPercentage}%", "，"),
-                    Triple("屏幕使用", DurationToText(usageReport.screenOnDuration), "，"),
-                    Triple("预计可用", DurationToText(usageReport.remainingUsageTime), "")
+                SingleLineChart(
+                    dataPointList = usageReport.percentageDataPoints,
+                    modifier = Modifier
+                        .padding(start = 20.dp, end = 20.dp, top = 20.dp)
+                        .height(120.dp)
+                        .fillMaxWidth(),
+                    lineColor = cumulusColor().blue,
+                    yAxisMaxValue = 100
                 )
-                segments.forEach { (label, value, suffix) ->
+                FlowRow(
+                    modifier = Modifier
+                        .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 10.dp)
+                        .fillMaxWidth()
+                ) {
+                    val blue = cumulusColor().blue
+                    val segments = listOf(
+                        Triple("已使用", "${usageReport.usedPercentage}%", "，"),
+                        Triple("屏幕使用", DurationToText(usageReport.screenOnDuration), "，"),
+                        Triple("预计可用", DurationToText(usageReport.remainingUsageTime), "")
+                    )
+                    segments.forEach { (label, value, suffix) ->
+                        Text(
+                            text = buildAnnotatedString {
+                                append(label)
+                                withStyle(SpanStyle(color = blue, fontWeight = FontWeight.Medium)) { append(value) }
+                                append(suffix)
+                            },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = buildAnnotatedString {
-                            append(label)
-                            withStyle(SpanStyle(color = blue, fontWeight = FontWeight.Medium)) { append(value) }
-                            append(suffix)
-                        },
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
+                        text = "耗电分析",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
+                    )
+                    Image(
+                        painter = painterResource(id = R.drawable.arrow_forward),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
-        }
-    }
-
-    @Composable
-    private fun PowerConsumptionAnalysisButton() {
-        GoToButton(
-            modifier = Modifier
-                .padding(top = 10.dp)
-                .height(50.dp)
-                .fillMaxWidth(),
-            icon = AppCompatResources.getDrawable(applicationContext, R.drawable.analysis),
-            text = "耗电分析"
-        ) {
-            val intent =
-                Intent(applicationContext, PowerConsumptionAnalysisActivity::class.java)
-            startActivity(intent)
         }
     }
 
@@ -446,7 +461,7 @@ class MainActivity : ComponentActivity() {
     private fun ChargingProcessButton() {
         GoToButton(
             modifier = Modifier
-                .padding(top = 5.dp)
+                .padding(top = 10.dp)
                 .height(50.dp)
                 .fillMaxWidth(),
             icon = AppCompatResources.getDrawable(applicationContext, R.drawable.charging),
