@@ -41,7 +41,7 @@
         <activity
             android:name=".ChargingProcessActivity"
             android:exported="false"
-            android:label="充电过程"
+            android:label="充电分析"
             android:theme="@style/Theme.Cumulus" />
 
         <activity android:name=".HistoryActivity" android:exported="false"

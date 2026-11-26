@@ -16,23 +16,17 @@ private const val MIN_REMAINING_TIME_SCREEN_ON_DURATION_SECONDS = 60L
 private const val BATTERY_NOMINAL_VOLTAGE = 3.85
 private const val SECONDS_PER_HOUR = 3600.0
 
-enum class HomeAnalysisMode {
-    CHARGING,
-    DISCHARGING
-}
-
-fun homeAnalysisModeFor(batteryStatus: Int): HomeAnalysisMode =
+fun batterySessionKindFor(batteryStatus: Int): SessionKind =
     when (batteryStatus) {
         BatteryManager.BATTERY_STATUS_CHARGING,
-        BatteryManager.BATTERY_STATUS_FULL -> HomeAnalysisMode.CHARGING
-        else -> HomeAnalysisMode.DISCHARGING
+        BatteryManager.BATTERY_STATUS_FULL -> SessionKind.CHARGING
+        else -> SessionKind.DISCHARGING
     }
 
 data class ActiveChargingSummary(
-    val chargedPercentage: Int = 0,
-    val duration: Long = 0L,
-    val averagePower: Int = 0,
-    val hasData: Boolean = false
+    val chargedPercentage: Int,
+    val duration: Long,
+    val averagePower: Int
 )
 
 data class BatteryHealthReport(
@@ -92,8 +86,12 @@ class BatteryStatsRecordAnalysis private constructor(
 ) {
     constructor(records: List<BatteryStatsItem>) : this(records, emptyList(), emptyList(), false)
 
-    private val selectedDischargingRecords = if (historical) dischargingRecords else getLastDischargingRecords()
-    private val selectedChargingRecords = if (historical) chargingRecords else getLastChargingRecords()
+    private val selectedDischargingRecords by lazy {
+        if (historical) dischargingRecords else getLastDischargingRecords()
+    }
+    private val selectedChargingRecords by lazy {
+        if (historical) chargingRecords else getLastChargingRecords()
+    }
 
     companion object {
         fun forSession(session: Session, healthRecords: List<BatteryStatsItem>): BatteryStatsRecordAnalysis {
@@ -110,9 +108,13 @@ class BatteryStatsRecordAnalysis private constructor(
         }
     }
 
-    private fun getLastChargingRecords(): List<BatteryStatsItem> {
+    private fun getLastChargingRecords(now: Long = GetTimeStamp()): List<BatteryStatsItem> {
         if (records.isEmpty()) {
             return listOf()
+        }
+        val activeTail = activeChargingTail(now)
+        if (activeTail.size > 10) {
+            return activeTail
         }
         var fallbackRecords: List<BatteryStatsItem> = listOf()
         var endPos = records.lastIndex
@@ -168,8 +170,7 @@ class BatteryStatsRecordAnalysis private constructor(
             for (item in records) {
                 timestampList.add(item.timestamp)
                 percentageList.add(item.batteryPercentage)
-                if (item.batteryStatus == BatteryManager.BATTERY_STATUS_CHARGING ||
-                    item.batteryStatus == BatteryManager.BATTERY_STATUS_FULL) {
+                if (batterySessionKindFor(item.batteryStatus) == SessionKind.CHARGING) {
                     powerList.add(
                         when {
                             (item.batteryPower > 0) -> item.batteryPower
@@ -273,24 +274,39 @@ class BatteryStatsRecordAnalysis private constructor(
         )
     }
 
-    fun analyzeActiveCharging(): ActiveChargingSummary {
-        val latest = records.lastOrNull() ?: return ActiveChargingSummary(hasData = false)
-        if (homeAnalysisModeFor(latest.batteryStatus) != HomeAnalysisMode.CHARGING) {
-            return ActiveChargingSummary(hasData = false)
+    private fun BatteryStatsItem.isActiveChargingSample(): Boolean =
+        batterySessionKindFor(batteryStatus) == SessionKind.CHARGING &&
+            powerConnected != 0 &&
+            powerEvent != 2
+
+    private fun activeChargingTail(now: Long): List<BatteryStatsItem> {
+        val latest = records.lastOrNull() ?: return emptyList()
+        if (!latest.isActiveChargingSample()) {
+            return emptyList()
+        }
+        if (latest.timestamp > now || now - latest.timestamp > HISTORY_GAP_SECONDS) {
+            return emptyList()
         }
         var start = records.lastIndex
         while (start > 0) {
             val prev = records[start - 1]
-            if (homeAnalysisModeFor(prev.batteryStatus) != HomeAnalysisMode.CHARGING) {
+            if (!prev.isActiveChargingSample() || prev.captureId != records[start].captureId) {
                 break
             }
             val interval = records[start].timestamp - prev.timestamp
-            if (interval < 0L || interval > HISTORY_GAP_SECONDS) {
+            if (interval !in 0L..HISTORY_GAP_SECONDS) {
                 break
             }
             start--
         }
-        val tail = records.subList(start, records.size)
+        return records.subList(start, records.size)
+    }
+
+    fun analyzeActiveCharging(now: Long = GetTimeStamp()): ActiveChargingSummary? {
+        val tail = activeChargingTail(now)
+        if (tail.isEmpty()) {
+            return null
+        }
         var powerSum = 0L
         var positivePowerCount = 0
         for (item in tail) {
@@ -302,8 +318,7 @@ class BatteryStatsRecordAnalysis private constructor(
         return ActiveChargingSummary(
             chargedPercentage = (tail.last().batteryPercentage - tail.first().batteryPercentage).coerceAtLeast(0),
             duration = (tail.last().timestamp - tail.first().timestamp).coerceAtLeast(0L),
-            averagePower = if (positivePowerCount > 0) (powerSum / positivePowerCount).toInt() else 0,
-            hasData = true
+            averagePower = if (positivePowerCount > 0) (powerSum / positivePowerCount).toInt() else 0
         )
     }
 
