@@ -263,7 +263,7 @@ class BackgroundService : AccessibilityService() {
         } catch (e: Exception) {
             e.printStackTrace()
             return null
-        }
+        } ?: return null
 
         val event = UsageEvents.Event()
         var foregroundPkgName: String? = null
