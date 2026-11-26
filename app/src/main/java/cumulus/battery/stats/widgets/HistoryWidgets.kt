@@ -18,10 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -79,30 +76,40 @@ private val HistoryRowMetaTextStyle = HistoryMetricTextBase.copy(
 )
 
 enum class HistoryBadgeSize(
-    val fontSize: TextUnit,
-    val lineHeight: TextUnit,
-    val horizontalPadding: Dp,
-    val verticalPadding: Dp,
-    val arrowWidth: Dp,
-    val arrowStroke: Dp,
-    val itemSpacing: Dp
+    internal val textStyle: TextStyle,
+    internal val horizontalPadding: Dp,
+    internal val verticalPadding: Dp,
+    internal val arrowWidth: TextUnit,
+    internal val arrowHeight: TextUnit,
+    internal val arrowStroke: TextUnit,
+    internal val itemSpacing: Dp
 ) {
     COMPACT(
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
+        textStyle = HistoryMetricTextBase.copy(
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum"
+        ),
         horizontalPadding = 8.dp,
         verticalPadding = 2.dp,
-        arrowWidth = 9.dp,
-        arrowStroke = 1.25.dp,
+        arrowWidth = 9.sp,
+        arrowHeight = 8.sp,
+        arrowStroke = 1.25.sp,
         itemSpacing = 3.dp
     ),
     PROMINENT(
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
+        textStyle = HistoryMetricTextBase.copy(
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFeatureSettings = "tnum"
+        ),
         horizontalPadding = 10.dp,
         verticalPadding = 3.dp,
-        arrowWidth = 10.5.dp,
-        arrowStroke = 1.4.dp,
+        arrowWidth = 10.5.sp,
+        arrowHeight = 9.5.sp,
+        arrowStroke = 1.4.sp,
         itemSpacing = 4.dp
     )
 }
@@ -207,6 +214,51 @@ fun HistoryDayHeader(text: String) {
 }
 
 @Composable
+private fun BadgeArrow(
+    width: TextUnit,
+    height: TextUnit,
+    stroke: TextUnit,
+    color: Color
+) {
+    val density = LocalDensity.current
+    val widthDp = with(density) { width.toDp() }
+    val heightDp = with(density) { height.toDp() }
+    Canvas(modifier = Modifier.size(width = widthDp, height = heightDp)) {
+        val strokePx = stroke.toPx()
+        val halfStroke = strokePx / 2f
+        val centerY = size.height / 2f
+        val startX = halfStroke
+        val tipX = size.width - halfStroke
+        if (tipX <= startX) {
+            return@Canvas
+        }
+        val headSize = (size.height * 0.325f).coerceAtMost((tipX - startX) * 0.45f)
+        val headBaseX = tipX - headSize
+        drawLine(
+            color = color,
+            start = Offset(startX, centerY),
+            end = Offset(tipX, centerY),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(headBaseX, centerY - headSize),
+            end = Offset(tipX, centerY),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(headBaseX, centerY + headSize),
+            end = Offset(tipX, centerY),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
 fun HistoryLevelBadge(
     kind: SessionKind,
     firstPercentage: Int,
@@ -219,58 +271,32 @@ fun HistoryLevelBadge(
         SessionKind.CHARGING -> colors.badgeGreenBg to colors.badgeGreenFg
         SessionKind.DISCHARGING -> colors.badgeBlueBg to colors.badgeBlueFg
     }
-    val textStyle = HistoryMetricTextBase.copy(
-        fontSize = size.fontSize,
-        lineHeight = size.lineHeight,
-        fontWeight = FontWeight.SemiBold,
-        fontFeatureSettings = "tnum"
-    )
-    val arrowStroke = size.arrowStroke
     Row(
         modifier = modifier
-            .background(background, CircleShape)
-            .padding(horizontal = size.horizontalPadding, vertical = size.verticalPadding)
             .clearAndSetSemantics {
                 text = AnnotatedString("${firstPercentage}% → ${lastPercentage}%")
-            },
+            }
+            .background(background, CircleShape)
+            .padding(horizontal = size.horizontalPadding, vertical = size.verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(size.itemSpacing)
     ) {
         Text(
             text = "${firstPercentage}%",
-            style = textStyle,
+            style = size.textStyle,
             color = contentColor,
             maxLines = 1,
             softWrap = false
         )
-        Canvas(modifier = Modifier.size(width = size.arrowWidth, height = 8.dp)) {
-            val strokePx = arrowStroke.toPx()
-            val halfStroke = strokePx / 2f
-            val centerY = this.size.height / 2f
-            val startX = halfStroke
-            val tipX = this.size.width - halfStroke
-            val headSize = (this.size.height * 0.325f).coerceAtMost((tipX - startX) * 0.45f)
-            drawLine(
-                color = contentColor,
-                start = Offset(startX, centerY),
-                end = Offset(tipX, centerY),
-                strokeWidth = strokePx,
-                cap = StrokeCap.Round
-            )
-            val head = Path().apply {
-                moveTo(tipX - headSize, centerY - headSize)
-                lineTo(tipX, centerY)
-                lineTo(tipX - headSize, centerY + headSize)
-            }
-            drawPath(
-                path = head,
-                color = contentColor,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-        }
+        BadgeArrow(
+            width = size.arrowWidth,
+            height = size.arrowHeight,
+            stroke = size.arrowStroke,
+            color = contentColor
+        )
         Text(
             text = "${lastPercentage}%",
-            style = textStyle,
+            style = size.textStyle,
             color = contentColor,
             maxLines = 1,
             softWrap = false
@@ -322,6 +348,7 @@ internal fun HistorySessionRow(
                 verticalArrangement = Arrangement.Top
             ) {
                 FlowRow(
+                    modifier = Modifier.padding(bottom = 1.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
