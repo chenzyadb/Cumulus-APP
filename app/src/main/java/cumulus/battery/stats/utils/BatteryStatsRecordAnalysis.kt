@@ -16,6 +16,25 @@ private const val MIN_REMAINING_TIME_SCREEN_ON_DURATION_SECONDS = 60L
 private const val BATTERY_NOMINAL_VOLTAGE = 3.85
 private const val SECONDS_PER_HOUR = 3600.0
 
+enum class HomeAnalysisMode {
+    CHARGING,
+    DISCHARGING
+}
+
+fun homeAnalysisModeFor(batteryStatus: Int): HomeAnalysisMode =
+    when (batteryStatus) {
+        BatteryManager.BATTERY_STATUS_CHARGING,
+        BatteryManager.BATTERY_STATUS_FULL -> HomeAnalysisMode.CHARGING
+        else -> HomeAnalysisMode.DISCHARGING
+    }
+
+data class ActiveChargingSummary(
+    val chargedPercentage: Int = 0,
+    val duration: Long = 0L,
+    val averagePower: Int = 0,
+    val hasData: Boolean = false
+)
+
 data class BatteryHealthReport(
     var sampleSize: Int = 0,
     var totalChargedPercentage: Int = 0,
@@ -251,6 +270,40 @@ class BatteryStatsRecordAnalysis private constructor(
         return ChargingAnalysisReport(
             chargingStats = calculateChargingStats(),
             batteryHealth = calculateBatteryHealth()
+        )
+    }
+
+    fun analyzeActiveCharging(): ActiveChargingSummary {
+        val latest = records.lastOrNull() ?: return ActiveChargingSummary(hasData = false)
+        if (homeAnalysisModeFor(latest.batteryStatus) != HomeAnalysisMode.CHARGING) {
+            return ActiveChargingSummary(hasData = false)
+        }
+        var start = records.lastIndex
+        while (start > 0) {
+            val prev = records[start - 1]
+            if (homeAnalysisModeFor(prev.batteryStatus) != HomeAnalysisMode.CHARGING) {
+                break
+            }
+            val interval = records[start].timestamp - prev.timestamp
+            if (interval < 0L || interval > HISTORY_GAP_SECONDS) {
+                break
+            }
+            start--
+        }
+        val tail = records.subList(start, records.size)
+        var powerSum = 0L
+        var positivePowerCount = 0
+        for (item in tail) {
+            if (item.batteryPower > 0) {
+                powerSum += item.batteryPower
+                positivePowerCount++
+            }
+        }
+        return ActiveChargingSummary(
+            chargedPercentage = (tail.last().batteryPercentage - tail.first().batteryPercentage).coerceAtLeast(0),
+            duration = (tail.last().timestamp - tail.first().timestamp).coerceAtLeast(0L),
+            averagePower = if (positivePowerCount > 0) (powerSum / positivePowerCount).toInt() else 0,
+            hasData = true
         )
     }
 
