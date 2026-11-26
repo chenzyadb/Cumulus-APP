@@ -3,22 +3,13 @@ package cumulus.battery.stats
 import android.content.res.Resources
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,22 +19,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import cumulus.battery.stats.objects.BatteryStatsRecorder
-import cumulus.battery.stats.ui.theme.CumulusTheme
 import cumulus.battery.stats.ui.theme.cumulusColor
-import cumulus.battery.stats.ui.theme.enableCumulusEdgeToEdge
+import cumulus.battery.stats.ui.theme.setCumulusContent
 import cumulus.battery.stats.utils.BatteryStatsRecordAnalysis
 import cumulus.battery.stats.utils.ChargingAnalysisReport
 import cumulus.battery.stats.widgets.BatteryHealthBar
 import cumulus.battery.stats.widgets.ChargingBasicInfoBar
 import cumulus.battery.stats.widgets.ChargingPowerTemperatureChart
-import cumulus.battery.stats.widgets.CumulusBackTopBar
-import cumulus.battery.stats.widgets.CumulusPageScaffold
+import cumulus.battery.stats.widgets.CumulusScrollablePage
 import cumulus.battery.stats.widgets.currentDeviceInfo
 import cumulus.battery.stats.widgets.SingleLineChart
 import kotlinx.coroutines.Dispatchers
@@ -56,42 +44,17 @@ class ChargingProcessActivity : ComponentActivity() {
     private val chargingStats get() = analysisReport.chargingStats
     private val batteryHealth get() = analysisReport.batteryHealth
 
-    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableCumulusEdgeToEdge()
-        setContent {
-            CumulusTheme {
-                CumulusPageScaffold(
-                    topBar = {
-                        CumulusBackTopBar(
-                            title = "充电分析",
-                            onBack = { finish() }
-                        )
-                    }
-                ) { innerPadding ->
-                    val layoutDirection = LocalLayoutDirection.current
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(
-                                top = innerPadding.calculateTopPadding(),
-                                start = innerPadding.calculateStartPadding(layoutDirection) + 20.dp,
-                                end = innerPadding.calculateEndPadding(layoutDirection) + 20.dp
-                            )
-                            .consumeWindowInsets(innerPadding)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.Top,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Spacer(modifier = Modifier.height(20.dp))
-                        ChargingBasicInfoBar(chargingStats)
-                        ChargingCapacityChart()
-                        ChargingPowerTemperatureChart(chargingStats)
-                        BatteryHealthBar(batteryHealth, remember { currentDeviceInfo(this@ChargingProcessActivity) })
-                        Spacer(modifier = Modifier.height(innerPadding.calculateBottomPadding() + 20.dp))
-                    }
-                }
+        setCumulusContent {
+            CumulusScrollablePage(
+                title = "充电分析",
+                onBack = { finish() }
+            ) {
+                ChargingBasicInfoBar(chargingStats)
+                ChargingCapacityChart()
+                ChargingPowerTemperatureChart(chargingStats)
+                BatteryHealthBar(batteryHealth, remember { currentDeviceInfo(this@ChargingProcessActivity) })
             }
         }
     }

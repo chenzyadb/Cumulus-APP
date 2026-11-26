@@ -3,20 +3,29 @@ package cumulus.battery.stats.widgets
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -25,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,7 +44,7 @@ import androidx.compose.ui.unit.sp
 import cumulus.battery.stats.R
 
 @Composable
-fun CumulusTopBarSurface(
+private fun CumulusTopBarSurface(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -60,42 +70,39 @@ fun CumulusTopBarSurface(
 fun CumulusBackTopBar(
     title: String,
     onBack: () -> Unit,
-    endPadding: Dp = 10.dp,
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
-    CumulusTopBarSurface {
-        Row(
-            modifier = Modifier
-                .padding(top = 10.dp, start = 10.dp, end = endPadding)
-                .defaultMinSize(minHeight = 50.dp)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.Start,
-            verticalAlignment = Alignment.CenterVertically
+    Row(
+        modifier = Modifier
+            .padding(top = 10.dp, start = 10.dp, end = 20.dp)
+            .defaultMinSize(minHeight = 50.dp)
+            .fillMaxWidth(),
+        horizontalArrangement = Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TextButton(
+            onClick = onBack,
+            modifier = Modifier.size(50.dp),
+            shape = RoundedCornerShape(10.dp)
         ) {
-            TextButton(
-                onClick = onBack,
-                modifier = Modifier.size(50.dp),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.arrow_back),
-                    contentDescription = "返回",
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-            Text(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 10.dp, end = 8.dp),
-                text = title,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            Image(
+                painter = painterResource(id = R.drawable.arrow_back),
+                contentDescription = "返回",
+                modifier = Modifier.size(32.dp)
             )
-            trailing()
         }
+        Text(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 10.dp, end = 8.dp),
+            text = title,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        trailing()
     }
 }
 
@@ -108,7 +115,56 @@ fun CumulusPageScaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = topBar,
+        topBar = { CumulusTopBarSurface(content = topBar) },
         content = content
     )
+}
+
+@Composable
+fun CumulusScrollableContent(
+    innerPadding: PaddingValues,
+    horizontalPadding: Dp = 20.dp,
+    topSpacing: Dp = 20.dp,
+    bottomSpacing: Dp = 20.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val layoutDirection = LocalLayoutDirection.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                top = innerPadding.calculateTopPadding(),
+                start = innerPadding.calculateStartPadding(layoutDirection) + horizontalPadding,
+                end = innerPadding.calculateEndPadding(layoutDirection) + horizontalPadding
+            )
+            .consumeWindowInsets(innerPadding)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.Top,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.height(topSpacing))
+        content()
+        Spacer(modifier = Modifier.height(innerPadding.calculateBottomPadding() + bottomSpacing))
+    }
+}
+
+@Composable
+fun CumulusScrollablePage(
+    title: String,
+    onBack: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    CumulusPageScaffold(
+        topBar = {
+            CumulusBackTopBar(
+                title = title,
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        CumulusScrollableContent(
+            innerPadding = innerPadding,
+            content = content
+        )
+    }
 }

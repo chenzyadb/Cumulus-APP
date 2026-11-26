@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -15,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import cumulus.battery.stats.objects.BatteryStatsProvider
-import cumulus.battery.stats.ui.theme.enableCumulusEdgeToEdge
+import cumulus.battery.stats.ui.theme.setCumulusContent
 import cumulus.battery.stats.utils.*
 import cumulus.battery.stats.widgets.*
 import kotlinx.coroutines.CancellationException
@@ -44,11 +43,10 @@ class HistoryActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableCumulusEdgeToEdge()
         BatteryStatsProvider.init(applicationContext)
         filterEnabled = BatteryStatsProvider.isHistoryFilterEnabled()
         show(history.warm())
-        setContent {
+        setCumulusContent {
             val current = state
             val clock = displayClock
             val zoneId = displayZoneId

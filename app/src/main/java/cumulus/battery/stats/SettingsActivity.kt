@@ -8,25 +8,16 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,22 +26,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import cumulus.battery.stats.objects.BatteryStatsProvider
 import cumulus.battery.stats.objects.BatteryStatsRecorder
-import cumulus.battery.stats.ui.theme.CumulusTheme
 import cumulus.battery.stats.ui.theme.cumulusColor
-import cumulus.battery.stats.ui.theme.enableCumulusEdgeToEdge
-import cumulus.battery.stats.widgets.CumulusBackTopBar
-import cumulus.battery.stats.widgets.CumulusPageScaffold
+import cumulus.battery.stats.ui.theme.setCumulusContent
+import cumulus.battery.stats.widgets.CumulusScrollablePage
 import cumulus.battery.stats.widgets.GoToButton
 import cumulus.battery.stats.widgets.Switch
 import java.util.Calendar
@@ -58,65 +46,40 @@ import java.util.Calendar
 class SettingsActivity : ComponentActivity() {
     private var preciseCurrent by mutableStateOf(false)
 
-    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableCumulusEdgeToEdge()
-        setContent {
-            CumulusTheme {
-                CumulusPageScaffold(
-                    topBar = {
-                        CumulusBackTopBar(
-                            title = "设置",
-                            onBack = { finish() }
-                        )
-                    }
-                ) { innerPadding ->
-                    val layoutDirection = LocalLayoutDirection.current
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(
-                                top = innerPadding.calculateTopPadding(),
-                                start = innerPadding.calculateStartPadding(layoutDirection) + 20.dp,
-                                end = innerPadding.calculateEndPadding(layoutDirection) + 20.dp
-                            )
-                            .consumeWindowInsets(innerPadding)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.Top,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Spacer(modifier = Modifier.height(20.dp))
-                        Text(
-                            modifier = Modifier
-                                .padding(start = 20.dp, top = 10.dp)
-                                .height(20.dp)
-                                .fillMaxWidth(),
-                            text = "应用设置",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = cumulusColor().purple,
-                            maxLines = 1
-                        )
-                        RequireIgnoreBatteryOptimizationButton()
-                        DeleteHistoryDataButton()
-                        AdjustCurrentButton()
-                        PreciseCurrentSwitch()
-                        Text(
-                            modifier = Modifier
-                                .padding(start = 20.dp, top = 20.dp)
-                                .height(20.dp)
-                                .fillMaxWidth(),
-                            text = "关于",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = cumulusColor().purple,
-                            maxLines = 1
-                        )
-                        AboutInformation()
-                        Spacer(modifier = Modifier.height(innerPadding.calculateBottomPadding() + 20.dp))
-                    }
-                }
+        setCumulusContent {
+            CumulusScrollablePage(
+                title = "设置",
+                onBack = { finish() }
+            ) {
+                Text(
+                    modifier = Modifier
+                        .padding(start = 20.dp, top = 10.dp)
+                        .height(20.dp)
+                        .fillMaxWidth(),
+                    text = "应用设置",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = cumulusColor().purple,
+                    maxLines = 1
+                )
+                RequireIgnoreBatteryOptimizationButton()
+                DeleteHistoryDataButton()
+                AdjustCurrentButton()
+                PreciseCurrentSwitch()
+                Text(
+                    modifier = Modifier
+                        .padding(start = 20.dp, top = 20.dp)
+                        .height(20.dp)
+                        .fillMaxWidth(),
+                    text = "关于",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = cumulusColor().purple,
+                    maxLines = 1
+                )
+                AboutInformation()
             }
         }
     }
@@ -152,7 +115,7 @@ class SettingsActivity : ComponentActivity() {
 
     @Composable
     private fun DeleteHistoryDataButton() {
-        var showConfirmDialog by remember { mutableStateOf(false) }
+        var showConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
         GoToButton(
             modifier = Modifier
@@ -170,6 +133,7 @@ class SettingsActivity : ComponentActivity() {
                 containerColor = MaterialTheme.colorScheme.surface,
                 titleContentColor = MaterialTheme.colorScheme.primary,
                 textContentColor = MaterialTheme.colorScheme.secondary,
+                tonalElevation = 0.dp,
                 title = {
                     Text(
                         text = "警告",

@@ -3,20 +3,10 @@ package cumulus.battery.stats
 import android.content.res.Resources
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,22 +15,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import cumulus.battery.stats.objects.BatteryStatsProvider
 import cumulus.battery.stats.objects.BatteryStatsRecorder
-import cumulus.battery.stats.ui.theme.CumulusTheme
 import cumulus.battery.stats.ui.theme.cumulusColor
-import cumulus.battery.stats.ui.theme.enableCumulusEdgeToEdge
+import cumulus.battery.stats.ui.theme.setCumulusContent
 import cumulus.battery.stats.utils.BatteryStatsRecordAnalysis
 import cumulus.battery.stats.utils.PowerConsumptionReport
 import cumulus.battery.stats.widgets.AppDetailsBar
-import cumulus.battery.stats.widgets.CumulusBackTopBar
-import cumulus.battery.stats.widgets.CumulusPageScaffold
+import cumulus.battery.stats.widgets.CumulusScrollablePage
 import cumulus.battery.stats.widgets.PowerConsumptionBasicInfoBar
 import cumulus.battery.stats.widgets.resolveAppDisplay
 import kotlinx.coroutines.Dispatchers
@@ -53,46 +39,24 @@ class PowerConsumptionAnalysisActivity : ComponentActivity() {
     private val screenOnStats get() = analysisReport.screenOn
     private val appStats get() = analysisReport.appStats
 
-    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableCumulusEdgeToEdge()
-        setContent {
-            CumulusTheme {
-                CumulusPageScaffold(
-                    topBar = {
-                        CumulusBackTopBar(
-                            title = "耗电分析",
-                            onBack = { finish() }
-                        )
-                    }
-                ) { innerPadding ->
-                    val layoutDirection = LocalLayoutDirection.current
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(
-                                top = innerPadding.calculateTopPadding() + 20.dp,
-                                start = innerPadding.calculateStartPadding(layoutDirection) + 20.dp,
-                                end = innerPadding.calculateEndPadding(layoutDirection) + 20.dp
-                            )
-                            .consumeWindowInsets(innerPadding),
-                        verticalArrangement = Arrangement.Top,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        PowerConsumptionBasicInfoBar(analysisReport)
-                        Text(
-                            modifier = Modifier
-                                .padding(start = 20.dp, top = 20.dp)
-                                .fillMaxWidth(),
-                            text = "应用使用详情",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = cumulusColor().purple
-                        )
-                        AppDetailsList(bottomInset = innerPadding.calculateBottomPadding())
-                    }
-                }
+        setCumulusContent {
+            CumulusScrollablePage(
+                title = "耗电分析",
+                onBack = { finish() }
+            ) {
+                PowerConsumptionBasicInfoBar(analysisReport)
+                Text(
+                    modifier = Modifier
+                        .padding(start = 20.dp, top = 20.dp)
+                        .fillMaxWidth(),
+                    text = "应用使用详情",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = cumulusColor().purple
+                )
+                AppDetailsList()
             }
         }
     }
@@ -111,12 +75,11 @@ class PowerConsumptionAnalysisActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun AppDetailsList(bottomInset: Dp) {
+    private fun AppDetailsList() {
         Column(
             modifier = Modifier
                 .padding(top = 5.dp)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+                .fillMaxWidth(),
             verticalArrangement = Arrangement.Top,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -129,7 +92,6 @@ class PowerConsumptionAnalysisActivity : ComponentActivity() {
             for ((pkgName, batteryStatsReport) in appDetails) {
                 AppDetailsBar(remember(pkgName) { resolveAppDisplay(this@PowerConsumptionAnalysisActivity, pkgName) }, batteryStatsReport, screenOnStats)
             }
-            Spacer(modifier = Modifier.height(bottomInset + 20.dp))
         }
     }
 

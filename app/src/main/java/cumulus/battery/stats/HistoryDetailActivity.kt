@@ -3,7 +3,6 @@ package cumulus.battery.stats
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.getValue
@@ -12,7 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
-import cumulus.battery.stats.ui.theme.enableCumulusEdgeToEdge
+import cumulus.battery.stats.ui.theme.setCumulusContent
 import cumulus.battery.stats.utils.*
 import cumulus.battery.stats.widgets.*
 import kotlinx.coroutines.CancellationException
@@ -40,9 +39,8 @@ class HistoryDetailActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableCumulusEdgeToEdge()
         show(history.warm())
-        setContent {
+        setCumulusContent {
             HistoryPage(if (ref?.kind == SessionKind.CHARGING) "充电详情" else "放电详情", { finish() },
                 loadingMessage = if (state is HistoryLoadState.Loading) "正在读取所选记录…" else null) {
                 when (val value = state) {

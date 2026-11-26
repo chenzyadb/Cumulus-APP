@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cumulus.battery.stats.R
-import cumulus.battery.stats.ui.theme.CumulusTheme
 import cumulus.battery.stats.ui.theme.cumulusColor
 import cumulus.battery.stats.utils.*
 import java.util.TimeZone
@@ -125,7 +124,6 @@ sealed interface HistoryLoadState<out T> {
 fun historyLabel(timestamp: Long, pattern: String = "MM-dd HH:mm"): String =
     historyTime(timestamp, Build.VERSION.SDK_INT >= Build.VERSION_CODES.P, TimeZone.getDefault(), pattern)
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HistoryPage(
     title: String,
@@ -135,46 +133,43 @@ fun HistoryPage(
     topBarAction: @Composable RowScope.() -> Unit = {},
     content: LazyListScope.() -> Unit
 ) {
-    CumulusTheme {
-        CumulusPageScaffold(
-            topBar = {
-                CumulusBackTopBar(
-                    title = title,
-                    onBack = onBack,
-                    endPadding = 20.dp,
-                    trailing = topBarAction
-                )
+    CumulusPageScaffold(
+        topBar = {
+            CumulusBackTopBar(
+                title = title,
+                onBack = onBack,
+                trailing = topBarAction
+            )
+        }
+    ) { padding ->
+        if (loadingMessage != null) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .padding(start = 20.dp, end = 20.dp, top = 20.dp)
+            ) {
+                HistoryMessage(loadingMessage)
             }
-        ) { padding ->
+        } else {
             val layoutDirection = LocalLayoutDirection.current
             val listState = rememberLazyListState()
-            if (loadingMessage != null) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .consumeWindowInsets(padding)
-                        .padding(start = 20.dp, end = 20.dp, top = 20.dp)
-                ) {
-                    HistoryMessage(loadingMessage)
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = padding.calculateTopPadding())
-                        .consumeWindowInsets(padding),
-                    state = listState,
-                    contentPadding = PaddingValues(
-                        start = padding.calculateStartPadding(layoutDirection) + 20.dp,
-                        end = padding.calculateEndPadding(layoutDirection) + 20.dp,
-                        top = 20.dp,
-                        bottom = padding.calculateBottomPadding() + 32.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
-                    content = content
-                )
-            }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = padding.calculateTopPadding())
+                    .consumeWindowInsets(padding),
+                state = listState,
+                contentPadding = PaddingValues(
+                    start = padding.calculateStartPadding(layoutDirection) + 20.dp,
+                    end = padding.calculateEndPadding(layoutDirection) + 20.dp,
+                    top = 20.dp,
+                    bottom = padding.calculateBottomPadding() + 32.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(itemSpacing),
+                content = content
+            )
         }
     }
 }
