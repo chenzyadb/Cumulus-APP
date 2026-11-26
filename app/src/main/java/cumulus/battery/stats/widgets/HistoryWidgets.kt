@@ -2,6 +2,7 @@ package cumulus.battery.stats.widgets
 
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -15,23 +16,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cumulus.battery.stats.R
@@ -39,6 +48,64 @@ import cumulus.battery.stats.ui.theme.CumulusTheme
 import cumulus.battery.stats.ui.theme.cumulusColor
 import cumulus.battery.stats.utils.*
 import java.util.TimeZone
+
+private val HistoryMetricTextBase = TextStyle(
+    letterSpacing = 0.sp,
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.None
+    )
+)
+
+private val HistoryDayHeaderTextStyle = HistoryMetricTextBase.copy(
+    fontSize = 13.sp,
+    lineHeight = 18.sp,
+    fontWeight = FontWeight.Medium
+)
+
+private val HistoryRowTitleTextStyle = HistoryMetricTextBase.copy(
+    fontSize = 17.sp,
+    lineHeight = 22.sp,
+    fontWeight = FontWeight.SemiBold,
+    fontFeatureSettings = "tnum"
+)
+
+private val HistoryRowMetaTextStyle = HistoryMetricTextBase.copy(
+    fontSize = 13.sp,
+    lineHeight = 18.sp,
+    fontWeight = FontWeight.Normal,
+    fontFeatureSettings = "tnum"
+)
+
+enum class HistoryBadgeSize(
+    val fontSize: TextUnit,
+    val lineHeight: TextUnit,
+    val horizontalPadding: Dp,
+    val verticalPadding: Dp,
+    val arrowWidth: Dp,
+    val arrowStroke: Dp,
+    val itemSpacing: Dp
+) {
+    COMPACT(
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        horizontalPadding = 8.dp,
+        verticalPadding = 2.dp,
+        arrowWidth = 9.dp,
+        arrowStroke = 1.25.dp,
+        itemSpacing = 3.dp
+    ),
+    PROMINENT(
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
+        horizontalPadding = 10.dp,
+        verticalPadding = 3.dp,
+        arrowWidth = 10.5.dp,
+        arrowStroke = 1.4.dp,
+        itemSpacing = 4.dp
+    )
+}
 
 sealed interface HistoryLoadState<out T> {
     data object Loading : HistoryLoadState<Nothing>
@@ -134,8 +201,7 @@ fun HistoryDayHeader(text: String) {
     Text(
         text = text,
         modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 2.dp),
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Medium,
+        style = HistoryDayHeaderTextStyle,
         color = MaterialTheme.colorScheme.secondary
     )
 }
@@ -146,34 +212,70 @@ fun HistoryLevelBadge(
     firstPercentage: Int,
     lastPercentage: Int,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    size: HistoryBadgeSize = HistoryBadgeSize.PROMINENT
 ) {
     val colors = cumulusColor()
     val (background, contentColor) = when (kind) {
         SessionKind.CHARGING -> colors.badgeGreenBg to colors.badgeGreenFg
         SessionKind.DISCHARGING -> colors.badgeBlueBg to colors.badgeBlueFg
     }
-    val text = buildAnnotatedString {
-        append("${firstPercentage}% ")
-        withStyle(SpanStyle(baselineShift = BaselineShift(0.22f))) {
-            append("→")
-        }
-        append(" ${lastPercentage}%")
-    }
-    Text(
-        text = text,
+    val textStyle = HistoryMetricTextBase.copy(
+        fontSize = size.fontSize,
+        lineHeight = size.lineHeight,
+        fontWeight = FontWeight.SemiBold,
+        fontFeatureSettings = "tnum"
+    )
+    val arrowStroke = size.arrowStroke
+    Row(
         modifier = modifier
             .background(background, CircleShape)
-            .padding(
-                horizontal = if (compact) 8.dp else 10.dp,
-                vertical = if (compact) 2.dp else 3.dp
-            ),
-        fontSize = if (compact) 12.sp else 14.sp,
-        fontWeight = FontWeight.Bold,
-        color = contentColor,
-        maxLines = 1,
-        softWrap = false
-    )
+            .padding(horizontal = size.horizontalPadding, vertical = size.verticalPadding)
+            .clearAndSetSemantics {
+                text = AnnotatedString("${firstPercentage}% → ${lastPercentage}%")
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(size.itemSpacing)
+    ) {
+        Text(
+            text = "${firstPercentage}%",
+            style = textStyle,
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false
+        )
+        Canvas(modifier = Modifier.size(width = size.arrowWidth, height = 8.dp)) {
+            val strokePx = arrowStroke.toPx()
+            val halfStroke = strokePx / 2f
+            val centerY = this.size.height / 2f
+            val startX = halfStroke
+            val tipX = this.size.width - halfStroke
+            val headSize = (this.size.height * 0.325f).coerceAtMost((tipX - startX) * 0.45f)
+            drawLine(
+                color = contentColor,
+                start = Offset(startX, centerY),
+                end = Offset(tipX, centerY),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round
+            )
+            val head = Path().apply {
+                moveTo(tipX - headSize, centerY - headSize)
+                lineTo(tipX, centerY)
+                lineTo(tipX - headSize, centerY + headSize)
+            }
+            drawPath(
+                path = head,
+                color = contentColor,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+        Text(
+            text = "${lastPercentage}%",
+            style = textStyle,
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
 }
 
 @Composable
@@ -183,13 +285,13 @@ fun HistoryDetailHeader(
     firstPercentage: Int,
     lastPercentage: Int
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         HistoryHeadline(headline)
         HistoryLevelBadge(
             kind = kind,
             firstPercentage = firstPercentage,
             lastPercentage = lastPercentage,
-            modifier = Modifier.offset(x = (-3).dp)
+            size = HistoryBadgeSize.PROMINENT
         )
     }
 }
@@ -208,13 +310,16 @@ internal fun HistorySessionRow(
         color = MaterialTheme.colorScheme.surface
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 60.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
                 Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.Top
             ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -227,18 +332,17 @@ internal fun HistorySessionRow(
                             session.lastPercentage
                         ),
                         modifier = Modifier.align(Alignment.CenterVertically),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = HistoryRowTitleTextStyle,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     HistoryLevelBadge(
-                        session.ref.kind,
-                        session.firstPercentage,
-                        session.lastPercentage,
+                        kind = session.ref.kind,
+                        firstPercentage = session.firstPercentage,
+                        lastPercentage = session.lastPercentage,
                         modifier = Modifier.align(Alignment.CenterVertically),
-                        compact = true
+                        size = HistoryBadgeSize.COMPACT
                     )
                 }
                 Text(
@@ -248,7 +352,7 @@ internal fun HistorySessionRow(
                         wallClockEncoding,
                         zone
                     ),
-                    fontSize = 13.sp,
+                    style = HistoryRowMetaTextStyle,
                     color = MaterialTheme.colorScheme.secondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -260,7 +364,7 @@ internal fun HistorySessionRow(
             ) {
                 Text(
                     text = DurationToText(session.duration),
-                    fontSize = 13.sp,
+                    style = HistoryRowMetaTextStyle,
                     color = MaterialTheme.colorScheme.secondary,
                     maxLines = 1
                 )
@@ -268,7 +372,7 @@ internal fun HistorySessionRow(
                     painterResource(R.drawable.arrow_forward),
                     contentDescription = null,
                     modifier = Modifier.size(14.dp),
-                    alpha = 0.7f
+                    alpha = 0.55f
                 )
             }
         }
