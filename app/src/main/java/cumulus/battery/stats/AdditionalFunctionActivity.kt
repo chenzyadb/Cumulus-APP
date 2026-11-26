@@ -9,95 +9,63 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.appcompat.content.res.AppCompatResources
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import cumulus.battery.stats.ui.theme.CumulusTheme
+import cumulus.battery.stats.ui.theme.enableCumulusEdgeToEdge
+import cumulus.battery.stats.widgets.CumulusBackTopBar
+import cumulus.battery.stats.widgets.CumulusPageScaffold
 import cumulus.battery.stats.widgets.GoToButton
 
 class AdditionalFunctionActivity : ComponentActivity() {
+    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableCumulusEdgeToEdge()
         setContent {
             CumulusTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    Scaffold(
-                        modifier = Modifier.fillMaxSize(),
-                        topBar = {
-                            Row(
-                                modifier = Modifier
-                                    .padding(top = 10.dp, start = 10.dp, end = 10.dp)
-                                    .height(50.dp)
-                                    .fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Start,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(
-                                    onClick = { finish() },
-                                    modifier = Modifier
-                                        .height(50.dp)
-                                        .width(50.dp),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.arrow_back),
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .height(32.dp)
-                                            .width(32.dp)
-                                    )
-                                }
-                                Text(
-                                    modifier = Modifier
-                                        .padding(start = 10.dp),
-                                    text = "附加功能",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
+                CumulusPageScaffold(
+                    topBar = {
+                        CumulusBackTopBar(
+                            title = "附加功能",
+                            onBack = { finish() }
+                        )
+                    }
+                ) { innerPadding ->
+                    val layoutDirection = LocalLayoutDirection.current
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                top = innerPadding.calculateTopPadding(),
+                                start = innerPadding.calculateStartPadding(layoutDirection) + 20.dp,
+                                end = innerPadding.calculateEndPadding(layoutDirection) + 20.dp
+                            )
+                            .consumeWindowInsets(innerPadding)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.Top,
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .padding(
-                                    top = it.calculateTopPadding() + 10.dp,
-                                    start = 20.dp,
-                                    end = 20.dp
-                                )
-                                .fillMaxSize()
-                                .padding(top = 10.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.Top,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            StartFloatMonitorButton()
-                            OpenBatteryUsageSettingButton()
-                        }
+                        Spacer(modifier = Modifier.height(20.dp))
+                        StartFloatMonitorButton()
+                        OpenBatteryUsageSettingButton()
+                        Spacer(modifier = Modifier.height(innerPadding.calculateBottomPadding() + 20.dp))
                     }
                 }
             }

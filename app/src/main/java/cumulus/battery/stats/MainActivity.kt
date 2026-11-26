@@ -23,6 +23,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +39,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.SpanStyle
@@ -61,6 +65,7 @@ import cumulus.battery.stats.objects.BatteryStatsProvider
 import cumulus.battery.stats.objects.BatteryStatsRecorder
 import cumulus.battery.stats.ui.theme.CumulusTheme
 import cumulus.battery.stats.ui.theme.cumulusColor
+import cumulus.battery.stats.ui.theme.enableCumulusEdgeToEdge
 import cumulus.battery.stats.utils.ActiveChargingSummary
 import cumulus.battery.stats.utils.BatteryHistoryLoader
 import cumulus.battery.stats.utils.BatteryStatsRecordAnalysis
@@ -68,6 +73,8 @@ import cumulus.battery.stats.utils.BatteryUsageReport
 import cumulus.battery.stats.utils.DurationToText
 import cumulus.battery.stats.utils.SessionKind
 import cumulus.battery.stats.utils.batterySessionKindFor
+import cumulus.battery.stats.widgets.CumulusPageScaffold
+import cumulus.battery.stats.widgets.CumulusTopBarSurface
 import cumulus.battery.stats.widgets.GoToButton
 import cumulus.battery.stats.widgets.SingleLineChart
 import kotlinx.coroutines.Dispatchers
@@ -115,8 +122,10 @@ class MainActivity : ComponentActivity() {
     private var usageReport: BatteryUsageReport by mutableStateOf(BatteryUsageReport())
     private var activeChargingSummary: ActiveChargingSummary? by mutableStateOf(null)
 
+    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableCumulusEdgeToEdge()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -138,16 +147,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             CumulusTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    Scaffold(
-                        modifier = Modifier.fillMaxSize(),
-                        topBar = {
+                CumulusPageScaffold(
+                    topBar = {
+                        CumulusTopBarSurface {
                             Row(
                                 modifier = Modifier
-                                    .padding(top = 10.dp, start = 30.dp)
+                                    .padding(top = 10.dp, start = 30.dp, end = 20.dp)
                                     .height(50.dp)
                                     .fillMaxWidth(),
                                 horizontalArrangement = Arrangement.Start,
@@ -170,28 +175,31 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                    )
-                    {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(
-                                    top = it.calculateTopPadding() + 20.dp,
-                                    start = 20.dp,
-                                    end = 20.dp
-                                )
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.Top,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            BatteryStatsBar()
-                            BackgroundServiceHint()
-                            AdjustCurrentHint()
-                            BatteryBasicInfoBar()
-                            HistoryButton()
-                            AdditionalFunctionButton()
-                            SettingsButton()
-                        }
+                    }
+                ) { innerPadding ->
+                    val layoutDirection = LocalLayoutDirection.current
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                top = innerPadding.calculateTopPadding(),
+                                start = innerPadding.calculateStartPadding(layoutDirection) + 20.dp,
+                                end = innerPadding.calculateEndPadding(layoutDirection) + 20.dp
+                            )
+                            .consumeWindowInsets(innerPadding)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.Top,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Spacer(modifier = Modifier.height(20.dp))
+                        BatteryStatsBar()
+                        BackgroundServiceHint()
+                        AdjustCurrentHint()
+                        BatteryBasicInfoBar()
+                        HistoryButton()
+                        AdditionalFunctionButton()
+                        SettingsButton()
+                        Spacer(modifier = Modifier.height(innerPadding.calculateBottomPadding() + 20.dp))
                     }
                 }
             }

@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -124,6 +125,7 @@ sealed interface HistoryLoadState<out T> {
 fun historyLabel(timestamp: Long, pattern: String = "MM-dd HH:mm"): String =
     historyTime(timestamp, Build.VERSION.SDK_INT >= Build.VERSION_CODES.P, TimeZone.getDefault(), pattern)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HistoryPage(
     title: String,
@@ -134,41 +136,44 @@ fun HistoryPage(
     content: LazyListScope.() -> Unit
 ) {
     CumulusTheme {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Scaffold(topBar = {
-                Row(
-                    Modifier.padding(top = 10.dp, start = 10.dp, end = 20.dp).defaultMinSize(minHeight = 50.dp).fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+        CumulusPageScaffold(
+            topBar = {
+                CumulusBackTopBar(
+                    title = title,
+                    onBack = onBack,
+                    endPadding = 20.dp,
+                    trailing = topBarAction
+                )
+            }
+        ) { padding ->
+            val layoutDirection = LocalLayoutDirection.current
+            val listState = rememberLazyListState()
+            if (loadingMessage != null) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .consumeWindowInsets(padding)
+                        .padding(start = 20.dp, end = 20.dp, top = 20.dp)
                 ) {
-                    TextButton(onClick = onBack, modifier = Modifier.size(50.dp), shape = RoundedCornerShape(10.dp)) {
-                        Image(painterResource(R.drawable.arrow_back), contentDescription = "返回", modifier = Modifier.size(32.dp))
-                    }
-                    Text(
-                        title,
-                        Modifier.weight(1f).padding(start = 10.dp, end = 8.dp),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    topBarAction()
+                    HistoryMessage(loadingMessage)
                 }
-            }) { padding ->
-                val listState = rememberLazyListState()
-                if (loadingMessage != null) {
-                    Column(Modifier.fillMaxSize().padding(padding).padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
-                        HistoryMessage(loadingMessage)
-                    }
-                } else {
-                    LazyColumn(
-                        Modifier.fillMaxSize().padding(padding),
-                        state = listState,
-                        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp),
-                        verticalArrangement = Arrangement.spacedBy(itemSpacing),
-                        content = content
-                    )
-                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = padding.calculateTopPadding())
+                        .consumeWindowInsets(padding),
+                    state = listState,
+                    contentPadding = PaddingValues(
+                        start = padding.calculateStartPadding(layoutDirection) + 20.dp,
+                        end = padding.calculateEndPadding(layoutDirection) + 20.dp,
+                        top = 20.dp,
+                        bottom = padding.calculateBottomPadding() + 32.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(itemSpacing),
+                    content = content
+                )
             }
         }
     }

@@ -4,24 +4,20 @@ import android.content.res.Resources
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,8 +25,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
@@ -38,9 +35,12 @@ import cumulus.battery.stats.objects.BatteryStatsProvider
 import cumulus.battery.stats.objects.BatteryStatsRecorder
 import cumulus.battery.stats.ui.theme.CumulusTheme
 import cumulus.battery.stats.ui.theme.cumulusColor
+import cumulus.battery.stats.ui.theme.enableCumulusEdgeToEdge
 import cumulus.battery.stats.utils.BatteryStatsRecordAnalysis
 import cumulus.battery.stats.utils.PowerConsumptionReport
 import cumulus.battery.stats.widgets.AppDetailsBar
+import cumulus.battery.stats.widgets.CumulusBackTopBar
+import cumulus.battery.stats.widgets.CumulusPageScaffold
 import cumulus.battery.stats.widgets.PowerConsumptionBasicInfoBar
 import cumulus.battery.stats.widgets.resolveAppDisplay
 import kotlinx.coroutines.Dispatchers
@@ -53,75 +53,44 @@ class PowerConsumptionAnalysisActivity : ComponentActivity() {
     private val screenOnStats get() = analysisReport.screenOn
     private val appStats get() = analysisReport.appStats
 
+    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableCumulusEdgeToEdge()
         setContent {
             CumulusTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    Scaffold(
-                        modifier = Modifier.fillMaxSize(),
-                        topBar = {
-                            Row(
-                                modifier = Modifier
-                                    .padding(top = 10.dp, start = 10.dp, end = 10.dp)
-                                    .height(50.dp)
-                                    .fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Start,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(
-                                    onClick = { finish() },
-                                    modifier = Modifier
-                                        .height(50.dp)
-                                        .width(50.dp),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.arrow_back),
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .height(32.dp)
-                                            .width(32.dp)
-                                    )
-                                }
-                                Text(
-                                    modifier = Modifier
-                                        .padding(start = 10.dp),
-                                    text = "耗电分析",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .padding(
-                                    top = it.calculateTopPadding() + 10.dp,
-                                    start = 20.dp,
-                                    end = 20.dp
-                                )
-                                .fillMaxSize()
-                                .padding(top = 10.dp),
-                            verticalArrangement = Arrangement.Top,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            PowerConsumptionBasicInfoBar(analysisReport)
-                            Text(
-                                modifier = Modifier
-                                    .padding(start = 20.dp, top = 20.dp)
-                                    .fillMaxWidth(),
-                                text = "应用使用详情",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = cumulusColor().purple
+                CumulusPageScaffold(
+                    topBar = {
+                        CumulusBackTopBar(
+                            title = "耗电分析",
+                            onBack = { finish() }
+                        )
+                    }
+                ) { innerPadding ->
+                    val layoutDirection = LocalLayoutDirection.current
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                top = innerPadding.calculateTopPadding() + 20.dp,
+                                start = innerPadding.calculateStartPadding(layoutDirection) + 20.dp,
+                                end = innerPadding.calculateEndPadding(layoutDirection) + 20.dp
                             )
-                            AppDetailsList()
-                        }
+                            .consumeWindowInsets(innerPadding),
+                        verticalArrangement = Arrangement.Top,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        PowerConsumptionBasicInfoBar(analysisReport)
+                        Text(
+                            modifier = Modifier
+                                .padding(start = 20.dp, top = 20.dp)
+                                .fillMaxWidth(),
+                            text = "应用使用详情",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = cumulusColor().purple
+                        )
+                        AppDetailsList(bottomInset = innerPadding.calculateBottomPadding())
                     }
                 }
             }
@@ -142,7 +111,7 @@ class PowerConsumptionAnalysisActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun AppDetailsList() {
+    private fun AppDetailsList(bottomInset: Dp) {
         Column(
             modifier = Modifier
                 .padding(top = 5.dp)
@@ -160,6 +129,7 @@ class PowerConsumptionAnalysisActivity : ComponentActivity() {
             for ((pkgName, batteryStatsReport) in appDetails) {
                 AppDetailsBar(remember(pkgName) { resolveAppDisplay(this@PowerConsumptionAnalysisActivity, pkgName) }, batteryStatsReport, screenOnStats)
             }
+            Spacer(modifier = Modifier.height(bottomInset + 20.dp))
         }
     }
 

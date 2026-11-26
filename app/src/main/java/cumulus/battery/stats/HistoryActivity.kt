@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import cumulus.battery.stats.objects.BatteryStatsProvider
+import cumulus.battery.stats.ui.theme.enableCumulusEdgeToEdge
 import cumulus.battery.stats.utils.*
 import cumulus.battery.stats.widgets.*
 import kotlinx.coroutines.CancellationException
@@ -43,6 +44,7 @@ class HistoryActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableCumulusEdgeToEdge()
         BatteryStatsProvider.init(applicationContext)
         filterEnabled = BatteryStatsProvider.isHistoryFilterEnabled()
         show(history.warm())
