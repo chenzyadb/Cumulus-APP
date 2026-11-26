@@ -91,7 +91,7 @@ class ChargingProcessActivity : ComponentActivity() {
                                 Text(
                                     modifier = Modifier
                                         .padding(start = 10.dp),
-                                    text = "充电过程",
+                                    text = "充电分析",
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary

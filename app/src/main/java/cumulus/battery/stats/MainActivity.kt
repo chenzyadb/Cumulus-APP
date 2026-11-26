@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Resources
 import android.os.BatteryManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
 import android.widget.Toast
@@ -16,12 +17,14 @@ import androidx.core.view.doOnPreDraw
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,24 +57,35 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import cumulus.battery.stats.objects.BatteryStatsProvider
 import cumulus.battery.stats.objects.BatteryStatsRecorder
 import cumulus.battery.stats.ui.theme.CumulusTheme
 import cumulus.battery.stats.ui.theme.cumulusColor
+import cumulus.battery.stats.utils.ActiveChargingSummary
 import cumulus.battery.stats.utils.BatteryHistoryLoader
 import cumulus.battery.stats.utils.BatteryStatsRecordAnalysis
 import cumulus.battery.stats.utils.BatteryUsageReport
 import cumulus.battery.stats.utils.DurationToText
+import cumulus.battery.stats.utils.HomeAnalysisMode
+import cumulus.battery.stats.utils.homeAnalysisModeFor
 import cumulus.battery.stats.widgets.GoToButton
 import cumulus.battery.stats.widgets.SingleLineChart
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.Timer
 import java.util.TimerTask
 
+private const val CHARGING_ANALYSIS_REFRESH_INTERVAL_MS = 10_000L
+
 class MainActivity : ComponentActivity() {
     private var timer: Timer? = null
+    private var analysisJob: Job? = null
+    private var lastObservedMode: HomeAnalysisMode? = null
+    private var lastChargingAnalysisRefreshAtMs: Long = 0L
     private var backgroundServiceCreated by mutableStateOf(false)
     private var currentAdjusted by mutableStateOf(false)
     private var preciseCurrent by mutableStateOf(false)
@@ -80,6 +95,7 @@ class MainActivity : ComponentActivity() {
     private var batteryTemperature: Int by mutableIntStateOf(0)
     private var batteryStatus: Int by mutableIntStateOf(BatteryManager.BATTERY_STATUS_UNKNOWN)
     private var usageReport: BatteryUsageReport by mutableStateOf(BatteryUsageReport())
+    private var activeChargingSummary by mutableStateOf(ActiveChargingSummary())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -140,7 +156,6 @@ class MainActivity : ComponentActivity() {
                             BackgroundServiceHint()
                             AdjustCurrentHint()
                             BatteryBasicInfoBar()
-                            ChargingProcessButton()
                             HistoryButton()
                             AdditionalFunctionButton()
                             SettingsButton()
@@ -171,6 +186,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         stopTimer()
+        analysisJob?.cancel()
         super.onStop()
     }
 
@@ -196,7 +212,13 @@ class MainActivity : ComponentActivity() {
         return super.onKeyUp(keyCode, event)
     }
 
-    @SuppressLint("DefaultLocale")
+    private fun formatPower(powerMw: Int, precise: Boolean): String =
+        if (precise) {
+            "${powerMw} mW"
+        } else {
+            String.format(Locale.getDefault(), "%.2f W", powerMw.toFloat() / 1000f)
+        }
+
     @Composable
     private fun BatteryStatsBar() {
         val statusString = hashMapOf(
@@ -243,16 +265,12 @@ class MainActivity : ComponentActivity() {
                     overflow = TextOverflow.Ellipsis
                 )
 
-                val batteryPowerText = if (preciseCurrent) {
-                    batteryPower.toString() + " mW"
-                } else {
-                    String.format("%.2f W", (batteryPower.toFloat() / 1000))
-                }
+                val batteryPowerText = formatPower(batteryPower, preciseCurrent)
 
                 val batteryCurrentText = if (preciseCurrent) {
                     batteryCurrent.toString() + " mA"
                 } else {
-                    String.format("%.2f A", (batteryCurrent.toFloat() / 1000))
+                    String.format(Locale.getDefault(), "%.2f A", batteryCurrent.toFloat() / 1000f)
                 }
 
                 Text(
@@ -370,10 +388,8 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun BatteryBasicInfoBar() {
+        val mode = homeAnalysisModeFor(batteryStatus)
         Surface(
-            onClick = {
-                startActivity(Intent(applicationContext, PowerConsumptionAnalysisActivity::class.java))
-            },
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
@@ -399,23 +415,45 @@ class MainActivity : ComponentActivity() {
                         .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 10.dp)
                         .fillMaxWidth()
                 ) {
-                    val blue = cumulusColor().blue
-                    val segments = listOf(
-                        Triple("已使用", "${usageReport.usedPercentage}%", "，"),
-                        Triple("屏幕使用", DurationToText(usageReport.screenOnDuration), "，"),
-                        Triple("预计可用", DurationToText(usageReport.remainingUsageTime), "")
-                    )
-                    segments.forEach { (label, value, suffix) ->
+                    if (mode == HomeAnalysisMode.CHARGING && !activeChargingSummary.hasData) {
                         Text(
-                            text = buildAnnotatedString {
-                                append(label)
-                                withStyle(SpanStyle(color = blue, fontWeight = FontWeight.Medium)) { append(value) }
-                                append(suffix)
-                            },
+                            text = "正在统计本次充电数据",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Normal,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.secondary
                         )
+                    } else {
+                        val blue = cumulusColor().blue
+                        val segments = if (mode == HomeAnalysisMode.CHARGING) {
+                            val effectivePower = if (activeChargingSummary.averagePower > 0) {
+                                activeChargingSummary.averagePower
+                            } else {
+                                batteryPower.coerceAtLeast(0)
+                            }
+                            listOf(
+                                Triple("已充入", "${activeChargingSummary.chargedPercentage}%", "，"),
+                                Triple("充电时长", DurationToText(activeChargingSummary.duration), "，"),
+                                Triple("平均功率", formatPower(effectivePower, preciseCurrent), "")
+                            )
+                        } else {
+                            listOf(
+                                Triple("已使用", "${usageReport.usedPercentage}%", "，"),
+                                Triple("屏幕使用", DurationToText(usageReport.screenOnDuration), "，"),
+                                Triple("预计可用", DurationToText(usageReport.remainingUsageTime), "")
+                            )
+                        }
+                        segments.forEach { (label, value, suffix) ->
+                            Text(
+                                text = buildAnnotatedString {
+                                    append(label)
+                                    withStyle(SpanStyle(color = blue, fontWeight = FontWeight.Medium)) { append(value) }
+                                    append(suffix)
+                                },
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(
@@ -426,12 +464,22 @@ class MainActivity : ComponentActivity() {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp))
+                        .clickable {
+                            val target = if (mode == HomeAnalysisMode.CHARGING) {
+                                ChargingProcessActivity::class.java
+                            } else {
+                                PowerConsumptionAnalysisActivity::class.java
+                            }
+                            startActivity(Intent(applicationContext, target))
+                        }
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "耗电分析",
+                        text = if (mode == HomeAnalysisMode.CHARGING) "充电分析" else "耗电分析",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -449,26 +497,11 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun HistoryButton() {
         GoToButton(
-            modifier = Modifier.padding(top = 5.dp).height(50.dp).fillMaxWidth(),
+            modifier = Modifier.padding(top = 10.dp).height(50.dp).fillMaxWidth(),
             icon = AppCompatResources.getDrawable(applicationContext, R.drawable.analysis),
             text = "历史记录"
         ) {
             startActivity(Intent(applicationContext, HistoryActivity::class.java))
-        }
-    }
-
-    @Composable
-    private fun ChargingProcessButton() {
-        GoToButton(
-            modifier = Modifier
-                .padding(top = 10.dp)
-                .height(50.dp)
-                .fillMaxWidth(),
-            icon = AppCompatResources.getDrawable(applicationContext, R.drawable.charging),
-            text = "充电过程"
-        ) {
-            val intent = Intent(applicationContext, ChargingProcessActivity::class.java)
-            startActivity(intent)
         }
     }
 
@@ -503,22 +536,48 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateRecordAnalysis() {
-        CoroutineScope(Dispatchers.Default).launch {
-            val records = BatteryStatsRecorder.getRecords()
-            usageReport = BatteryStatsRecordAnalysis(records).analyzeUsage()
+        lastChargingAnalysisRefreshAtMs = SystemClock.elapsedRealtime()
+        analysisJob?.cancel()
+        analysisJob = lifecycleScope.launch {
+            val (usage, activeCharging) = withContext(Dispatchers.Default) {
+                val analysis = BatteryStatsRecordAnalysis(BatteryStatsRecorder.getRecords())
+                analysis.analyzeUsage() to analysis.analyzeActiveCharging()
+            }
+            usageReport = usage
+            activeChargingSummary = activeCharging
         }
     }
 
     private fun updateBatteryStats() {
-        backgroundServiceCreated = BackgroundService.isServiceCreated()
-        currentAdjusted = BatteryStatsProvider.isCurrentAdjusted()
-        preciseCurrent = BatteryStatsProvider.isPreciseCurrent()
-        batteryCapacity = BatteryStatsProvider.getBatteryCapacity(applicationContext)
-        batteryCurrent = BatteryStatsProvider.getBatteryCurrent(applicationContext)
-        batteryPower =
-            BatteryStatsProvider.getBatteryVoltage(applicationContext) * batteryCurrent / 1000
-        batteryTemperature = BatteryStatsProvider.getBatteryTemperature(applicationContext)
-        batteryStatus = BatteryStatsProvider.getBatteryStatus(applicationContext)
+        val serviceCreated = BackgroundService.isServiceCreated()
+        val adjusted = BatteryStatsProvider.isCurrentAdjusted()
+        val precise = BatteryStatsProvider.isPreciseCurrent()
+        val capacity = BatteryStatsProvider.getBatteryCapacity(applicationContext)
+        val current = BatteryStatsProvider.getBatteryCurrent(applicationContext)
+        val power = BatteryStatsProvider.getBatteryVoltage(applicationContext) * current / 1000
+        val temperature = BatteryStatsProvider.getBatteryTemperature(applicationContext)
+        val status = BatteryStatsProvider.getBatteryStatus(applicationContext)
+        lifecycleScope.launch {
+            backgroundServiceCreated = serviceCreated
+            currentAdjusted = adjusted
+            preciseCurrent = precise
+            batteryCapacity = capacity
+            batteryCurrent = current
+            batteryPower = power
+            batteryTemperature = temperature
+            batteryStatus = status
+
+            val mode = homeAnalysisModeFor(status)
+            val previousMode = lastObservedMode
+            lastObservedMode = mode
+            val now = SystemClock.elapsedRealtime()
+            val shouldRefresh = (previousMode != null && previousMode != mode) ||
+                (mode == HomeAnalysisMode.CHARGING &&
+                    now - lastChargingAnalysisRefreshAtMs >= CHARGING_ANALYSIS_REFRESH_INTERVAL_MS)
+            if (shouldRefresh) {
+                updateRecordAnalysis()
+            }
+        }
     }
 
     private fun startTimer() {
