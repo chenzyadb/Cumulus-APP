@@ -1,6 +1,5 @@
 package cumulus.battery.stats
 
-import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.content.Intent
 import android.content.res.Resources
@@ -8,9 +7,9 @@ import android.os.BatteryManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.view.doOnPreDraw
@@ -119,6 +118,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                try {
+                    val activityManager = getSystemService(ActivityManager::class.java)
+                    activityManager?.appTasks?.filterNotNull()?.forEach { task ->
+                        task.setExcludeFromRecents(true)
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+                finish()
+            }
+        })
+
         BatteryStatsProvider.init(applicationContext)
         BatteryStatsRecorder.init(applicationContext)
         BatteryStatsRecorder.optimize()
@@ -210,24 +223,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-    }
-
-    @SuppressLint("ServiceCast")
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-            try {
-                val activityManager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
-                val tasks = activityManager.appTasks.filterNotNull()
-                tasks.forEach { task ->
-                    task.setExcludeFromRecents(true)
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-            finish()
-            return false
-        }
-        return super.onKeyUp(keyCode, event)
     }
 
     private fun formatPower(powerMw: Int, precise: Boolean): String =

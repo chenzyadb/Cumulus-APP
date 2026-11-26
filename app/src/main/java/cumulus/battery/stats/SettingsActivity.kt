@@ -9,8 +9,6 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.content.res.AppCompatResources
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -34,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -176,6 +176,8 @@ class SettingsActivity : ComponentActivity() {
 
     @Composable
     private fun DeleteHistoryDataButton() {
+        var showConfirmDialog by remember { mutableStateOf(false) }
+
         GoToButton(
             modifier = Modifier
                 .padding(top = 5.dp)
@@ -183,23 +185,51 @@ class SettingsActivity : ComponentActivity() {
                 .height(45.dp),
             text = "清除历史数据"
         ) {
-            val builder = AlertDialog.Builder(this)
-            builder.setTitle("警告")
-            builder.setMessage("清除数据操作不可逆")
-            builder.setPositiveButton("继续") { _, _ ->
-                BatteryStatsRecorder.deleteHistoryData(applicationContext) { succeeded ->
-                    Toast.makeText(
-                        applicationContext,
-                        if (succeeded) "历史数据已清除" else "历史数据清除失败，请重试",
-                        Toast.LENGTH_LONG
-                    ).show()
+            showConfirmDialog = true
+        }
+
+        if (showConfirmDialog) {
+            AlertDialog(
+                onDismissRequest = { showConfirmDialog = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+                titleContentColor = MaterialTheme.colorScheme.primary,
+                textContentColor = MaterialTheme.colorScheme.secondary,
+                title = {
+                    Text(
+                        text = "警告",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(text = "清除数据操作不可逆")
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showConfirmDialog = false
+                            BatteryStatsRecorder.deleteHistoryData(applicationContext) { succeeded ->
+                                Toast.makeText(
+                                    applicationContext,
+                                    if (succeeded) "历史数据已清除" else "历史数据清除失败，请重试",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    ) {
+                        Text(text = "继续", color = cumulusColor().blue)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showConfirmDialog = false
+                            Toast.makeText(applicationContext, "已取消操作", Toast.LENGTH_LONG).show()
+                        }
+                    ) {
+                        Text(text = "取消", color = MaterialTheme.colorScheme.secondary)
+                    }
                 }
-            }
-            builder.setNegativeButton("取消") { _, _ ->
-                Toast.makeText(applicationContext, "已取消操作", Toast.LENGTH_LONG).show()
-            }
-            val dialog = builder.create()
-            dialog.show()
+            )
         }
     }
 

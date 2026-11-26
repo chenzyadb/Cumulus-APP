@@ -252,6 +252,7 @@ class BackgroundService : AccessibilityService() {
     }
 
     @Suppress("deprecation")
+    @SuppressLint("MissingPermission")
     private fun getForegroundAppPackageNameFromUsageEvents(): String? {
         val usageStatsManager = getSystemService(USAGE_STATS_SERVICE) as UsageStatsManager
         val endTime = System.currentTimeMillis()

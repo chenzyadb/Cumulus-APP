@@ -1,18 +1,18 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.org.jetbrains.kotlin.android)
     alias(libs.plugins.compose.compiler)
 }
 
 // noinspection GradleDependency
 android {
-    compileSdk = 34
+    compileSdk = 37
 
-    // noinspection OldTargetApi
     defaultConfig {
         applicationId = "cumulus.battery.stats"
         minSdk = 23
-        targetSdk = 34
+        targetSdk = 37
         versionCode = 101022
         versionName = "1.1.2"
 
@@ -36,10 +36,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
-    kotlinOptions {
-        jvmTarget = "11"
-    }
-
     packaging {
         resources {
             excludes.add("META-INF/**")
@@ -56,7 +52,13 @@ android {
     }
 
     namespace = "cumulus.battery.stats"
-    buildToolsVersion = "34.0.0"
+    buildToolsVersion = "37.0.0"
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_11)
+    }
 }
 
 dependencies {
