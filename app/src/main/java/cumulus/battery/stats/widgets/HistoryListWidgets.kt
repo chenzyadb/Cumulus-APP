@@ -204,7 +204,7 @@ fun HistoryFilterButton(
                     modifier = Modifier.size(24.dp),
                     tint = if (enabled) iconTint else iconTint.copy(alpha = 0.35f)
                 )
-                if (filter.isNonDefault) {
+                if (filter.isFilteringActive) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)

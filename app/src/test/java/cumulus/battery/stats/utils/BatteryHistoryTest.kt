@@ -211,8 +211,11 @@ class BatteryHistoryTest {
         val legacyCharge = makeSummary(SessionKind.CHARGING, 800, 30 * 60L, 40, 70, ChargeSource.UNKNOWN)
         val discharging = makeSummary(SessionKind.DISCHARGING, 900, 30 * 60L, 80, 60, ChargeSource.UNKNOWN)
 
+        val off = HistoryFilterSpec(HistoryFilterTier.OFF, showWirelessCharging = true)
+        assertFalse(off.isFilteringActive)
+
         val standard = HistoryFilterSpec(HistoryFilterTier.STANDARD, showWirelessCharging = true)
-        assertFalse(standard.isNonDefault)
+        assertTrue(standard.isFilteringActive)
         assertTrue(standard.matches(longTrickleZero))
         assertTrue(standard.matches(fastCharge))
         assertTrue(standard.matches(tinyCharge1))
@@ -221,7 +224,7 @@ class BatteryHistoryTest {
         assertTrue(standard.matches(overnightStandby))
 
         val extended = HistoryFilterSpec(HistoryFilterTier.EXTENDED, showWirelessCharging = true)
-        assertTrue(extended.isNonDefault)
+        assertTrue(extended.isFilteringActive)
         assertFalse(extended.matches(longTrickleZero))
         assertTrue(extended.matches(fastCharge))
         assertFalse(extended.matches(tinyCharge1))
@@ -230,7 +233,7 @@ class BatteryHistoryTest {
         assertTrue(extended.matches(overnightStandby))
 
         val hideWirelessOff = HistoryFilterSpec(HistoryFilterTier.OFF, showWirelessCharging = false)
-        assertTrue(hideWirelessOff.isNonDefault)
+        assertTrue(hideWirelessOff.isFilteringActive)
         assertFalse(hideWirelessOff.matches(wirelessCharge))
         assertTrue(hideWirelessOff.matches(legacyCharge))
         assertTrue(hideWirelessOff.matches(discharging))
@@ -358,12 +361,12 @@ class BatteryHistoryTest {
     }
 
     @Test fun historySessionTitleFormatsAllDeltaDirections() {
-        assertEquals("充入25%", historySessionTitle(SessionKind.CHARGING, 20, 45))
-        assertEquals("回落3%", historySessionTitle(SessionKind.CHARGING, 45, 42))
-        assertEquals("充电0%", historySessionTitle(SessionKind.CHARGING, 50, 50))
-        assertEquals("使用18%", historySessionTitle(SessionKind.DISCHARGING, 80, 62))
-        assertEquals("回升2%", historySessionTitle(SessionKind.DISCHARGING, 60, 62))
-        assertEquals("放电0%", historySessionTitle(SessionKind.DISCHARGING, 60, 60))
+        assertEquals("充入 25%", historySessionTitle(SessionKind.CHARGING, 20, 45))
+        assertEquals("回落 3%", historySessionTitle(SessionKind.CHARGING, 45, 42))
+        assertEquals("充电 0%", historySessionTitle(SessionKind.CHARGING, 50, 50))
+        assertEquals("使用 18%", historySessionTitle(SessionKind.DISCHARGING, 80, 62))
+        assertEquals("回升 2%", historySessionTitle(SessionKind.DISCHARGING, 60, 62))
+        assertEquals("放电 0%", historySessionTitle(SessionKind.DISCHARGING, 60, 60))
     }
 
     @Test fun historySessionHeadlineFormatsAllDeltaDirections() {
