@@ -1,34 +1,41 @@
 package cumulus.battery.stats.widgets
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,23 +52,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import cumulus.battery.stats.R
 import cumulus.battery.stats.ui.theme.cumulusColor
 import cumulus.battery.stats.utils.HistoryFilterSpec
@@ -68,7 +88,13 @@ import cumulus.battery.stats.utils.HistoryFilterTier
 import cumulus.battery.stats.utils.SessionKind
 
 private val HistoryCardShape = RoundedCornerShape(10.dp)
-private val SelectionSlideSpec = spring<IntSize>(
+private val FilterMenuShape = RoundedCornerShape(16.dp)
+private val FilterMenuShadowPadding = 18.dp
+private val FilterMenuHorizontalMargin = 12.dp
+private val FilterMenuVerticalMargin = 8.dp
+private val FilterMenuEnterSpec = tween<Float>(durationMillis = 160, easing = FastOutSlowInEasing)
+private val FilterMenuExitSpec = tween<Float>(durationMillis = 110, easing = FastOutSlowInEasing)
+private val SelectionProgressSpec = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessMediumLow
 )
@@ -148,25 +174,83 @@ fun HistorySelectAllAction(allSelected: Boolean, enabled: Boolean, onClick: () -
     }
 }
 
+private class HistoryFilterPopupPositionProvider(
+    private val shadowPaddingPx: Int,
+    private val horizontalMarginPx: Int,
+    private val verticalMarginPx: Int
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset {
+        val cardWidth = (popupContentSize.width - shadowPaddingPx * 2).coerceAtLeast(0)
+        val cardHeight = (popupContentSize.height - shadowPaddingPx * 2).coerceAtLeast(0)
+
+        val desiredCardX = if (layoutDirection == LayoutDirection.Ltr) {
+            anchorBounds.right - cardWidth
+        } else {
+            anchorBounds.left
+        }
+        val minCardX = horizontalMarginPx
+        val maxCardX = (windowSize.width - horizontalMarginPx - cardWidth).coerceAtLeast(minCardX)
+        val cardX = desiredCardX.coerceIn(minCardX, maxCardX)
+
+        val belowY = anchorBounds.bottom
+        val aboveY = anchorBounds.top - cardHeight
+        val minCardY = verticalMarginPx
+        val maxCardY = (windowSize.height - verticalMarginPx - cardHeight).coerceAtLeast(minCardY)
+        val fitsBelow = belowY + cardHeight <= windowSize.height - verticalMarginPx
+        val fitsAbove = aboveY >= verticalMarginPx
+        val desiredCardY = when {
+            fitsBelow -> belowY
+            fitsAbove -> aboveY
+            windowSize.height - anchorBounds.bottom >= anchorBounds.top -> belowY
+            else -> aboveY
+        }
+        val cardY = desiredCardY.coerceIn(minCardY, maxCardY)
+
+        return IntOffset(x = cardX - shadowPaddingPx, y = cardY - shadowPaddingPx)
+    }
+}
+
 @Composable
 private fun HistoryFilterMenuItem(
     label: String,
     checked: Boolean,
-    modifier: Modifier = Modifier,
+    role: Role,
     onClick: () -> Unit
 ) {
     val colors = cumulusColor()
-    DropdownMenuItem(
-        text = {
-            Text(
-                text = label,
-                fontSize = 15.sp,
-                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (checked) colors.blue else MaterialTheme.colorScheme.primary
-            )
-        },
-        trailingIcon = if (checked) {
-            {
+    val interactionModifier = if (role == Role.RadioButton) {
+        Modifier.selectable(selected = checked, role = Role.RadioButton, onClick = onClick)
+    } else {
+        Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = { onClick() })
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(interactionModifier)
+            .defaultMinSize(minHeight = 48.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            fontSize = 15.sp,
+            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (checked) colors.blue else MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            softWrap = false
+        )
+        Box(
+            modifier = Modifier.size(18.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (checked) {
                 Icon(
                     imageVector = HistoryCheckIcon,
                     contentDescription = null,
@@ -174,12 +258,8 @@ private fun HistoryFilterMenuItem(
                     tint = colors.blue
                 )
             }
-        } else {
-            null
-        },
-        modifier = modifier,
-        onClick = onClick
-    )
+        }
+    }
 }
 
 @Composable
@@ -190,72 +270,119 @@ fun HistoryFilterButton(
     onToggleWireless: (Boolean) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) {
+        if (!enabled) expanded = false
+    }
+    val expandedState = remember { MutableTransitionState(false) }
+    expandedState.targetState = expanded && enabled
+
     val colors = cumulusColor()
-    val iconTint = MaterialTheme.colorScheme.primary
+    val iconTint = if (filter.isFilteringActive) colors.blue else MaterialTheme.colorScheme.primary
+
     Box {
         HistoryToolbarIconButton(
             onClick = { expanded = true },
             enabled = enabled
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = HistoryFilterIcon,
-                    contentDescription = "筛选",
-                    modifier = Modifier.size(24.dp),
-                    tint = if (enabled) iconTint else iconTint.copy(alpha = 0.35f)
-                )
-                if (filter.isFilteringActive) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 2.dp, y = (-2).dp)
-                            .size(6.dp)
-                            .background(colors.blue, CircleShape)
+            Icon(
+                imageVector = HistoryFilterIcon,
+                contentDescription = "筛选",
+                modifier = Modifier.size(24.dp),
+                tint = if (enabled) iconTint else iconTint.copy(alpha = 0.35f)
+            )
+        }
+        if (expandedState.currentState || expandedState.targetState) {
+            val transition = rememberTransition(expandedState, label = "HistoryFilterMenu")
+            val scale by transition.animateFloat(
+                transitionSpec = {
+                    if (false isTransitioningTo true) FilterMenuEnterSpec else FilterMenuExitSpec
+                },
+                label = "HistoryFilterMenuScale"
+            ) { visible -> if (visible) 1f else 0.90f }
+            val alpha by transition.animateFloat(
+                transitionSpec = {
+                    if (false isTransitioningTo true) FilterMenuEnterSpec else FilterMenuExitSpec
+                },
+                label = "HistoryFilterMenuAlpha"
+            ) { visible -> if (visible) 1f else 0f }
+
+            val density = LocalDensity.current
+            val layoutDirection = LocalLayoutDirection.current
+            val darkTheme = isSystemInDarkTheme()
+            val shadowColor = Color.Black.copy(alpha = if (darkTheme) 0.48f else 0.14f)
+            val borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = if (darkTheme) 0.7f else 0.35f)
+            val positionProvider = remember(density) {
+                with(density) {
+                    HistoryFilterPopupPositionProvider(
+                        shadowPaddingPx = FilterMenuShadowPadding.roundToPx(),
+                        horizontalMarginPx = FilterMenuHorizontalMargin.roundToPx(),
+                        verticalMarginPx = FilterMenuVerticalMargin.roundToPx()
                     )
                 }
             }
-        }
-        DropdownMenu(
-            expanded = expanded && enabled,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.widthIn(min = 200.dp),
-            shape = RoundedCornerShape(16.dp),
-            containerColor = MaterialTheme.colorScheme.surface,
-            tonalElevation = 0.dp,
-            shadowElevation = 6.dp
-        ) {
-            HistoryFilterTier.entries.forEach { tier ->
-                val isSelected = filter.tier == tier
-                HistoryFilterMenuItem(
-                    label = tier.label,
-                    checked = isSelected,
-                    modifier = Modifier.semantics {
-                        role = Role.RadioButton
-                        selected = isSelected
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelectTier(tier)
+
+            Popup(
+                popupPositionProvider = positionProvider,
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = true)
+            ) {
+                Box(modifier = Modifier.padding(FilterMenuShadowPadding)) {
+                    Column(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                this.alpha = alpha
+                                transformOrigin = TransformOrigin(
+                                    pivotFractionX = if (layoutDirection == LayoutDirection.Ltr) 1f else 0f,
+                                    pivotFractionY = 0f
+                                )
+                            }
+                            .dropShadow(
+                                shape = FilterMenuShape,
+                                shadow = Shadow(
+                                    radius = 14.dp,
+                                    color = shadowColor,
+                                    offset = DpOffset(0.dp, 6.dp)
+                                )
+                            )
+                            .background(MaterialTheme.colorScheme.surface, FilterMenuShape)
+                            .border(width = 0.5.dp, color = borderColor, shape = FilterMenuShape)
+                            .clip(FilterMenuShape)
+                            .width(IntrinsicSize.Max)
+                            .widthIn(min = 212.dp)
+                            .padding(vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "琐碎记录过滤",
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        HistoryFilterTier.entries.forEach { tier ->
+                            HistoryFilterMenuItem(
+                                label = tier.label,
+                                checked = filter.tier == tier,
+                                role = Role.RadioButton,
+                                onClick = { onSelectTier(tier) }
+                            )
+                        }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                        HistoryFilterMenuItem(
+                            label = "显示无线充电记录",
+                            checked = filter.showWirelessCharging,
+                            role = Role.Checkbox,
+                            onClick = { onToggleWireless(!filter.showWirelessCharging) }
+                        )
                     }
-                )
-            }
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.tertiary
-            )
-            HistoryFilterMenuItem(
-                label = "显示无线充电记录",
-                checked = filter.showWirelessCharging,
-                modifier = Modifier.semantics {
-                    role = Role.Checkbox
-                    toggleableState = ToggleableState(filter.showWirelessCharging)
-                },
-                onClick = {
-                    expanded = false
-                    onToggleWireless(!filter.showWirelessCharging)
                 }
-            )
+            }
         }
     }
 }
@@ -356,13 +483,27 @@ internal fun HistorySessionRow(
     onLongClick: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    val selectionProgress by animateFloatAsState(
+        targetValue = if (selectionMode) 1f else 0f,
+        animationSpec = SelectionProgressSpec,
+        label = "HistorySelectionProgress"
+    )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val activeScale = if (maxWidth > 0.dp) {
+            ((maxWidth - 36.dp) / maxWidth).coerceIn(0.84f, 0.92f)
+        } else {
+            0.89f
+        }
+        val cardScale = 1f - (1f - activeScale) * selectionProgress
+
         Surface(
             modifier = Modifier
-                .weight(1f)
+                .fillMaxWidth()
+                .graphicsLayer {
+                    scaleX = cardScale
+                    scaleY = cardScale
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                }
                 .clip(HistoryCardShape)
                 .then(
                     if (selectionMode) {
@@ -438,39 +579,34 @@ internal fun HistorySessionRow(
                         color = MaterialTheme.colorScheme.secondary,
                         maxLines = 1
                     )
-                    AnimatedVisibility(
-                        visible = !selectionMode,
-                        enter = fadeIn(),
-                        exit = fadeOut()
-                    ) {
-                        Image(
-                            painterResource(R.drawable.arrow_forward),
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            alpha = 0.55f
-                        )
-                    }
+                    Image(
+                        painterResource(R.drawable.arrow_forward),
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .graphicsLayer {
+                                alpha = (1f - selectionProgress).coerceIn(0f, 1f)
+                            },
+                        alpha = 0.55f
+                    )
                 }
             }
         }
-        AnimatedVisibility(
-            visible = selectionMode,
-            enter = expandHorizontally(
-                expandFrom = Alignment.End,
-                animationSpec = SelectionSlideSpec
-            ) + fadeIn(),
-            exit = shrinkHorizontally(
-                shrinkTowards = Alignment.End,
-                animationSpec = SelectionSlideSpec
-            ) + fadeOut()
-        ) {
+        if (selectionMode || selectionProgress > 0.01f) {
             Box(
                 modifier = Modifier
-                    .padding(start = 10.dp)
+                    .align(Alignment.CenterEnd)
                     .size(32.dp)
+                    .graphicsLayer {
+                        alpha = selectionProgress.coerceIn(0f, 1f)
+                        val s = 0.85f + 0.15f * selectionProgress
+                        scaleX = s
+                        scaleY = s
+                        translationX = (1f - selectionProgress) * 10.dp.toPx()
+                    }
                     .clip(CircleShape)
                     .clearAndSetSemantics {}
-                    .clickable(enabled = enabled, onClick = onClick),
+                    .clickable(enabled = selectionMode && enabled, onClick = onClick),
                 contentAlignment = Alignment.Center
             ) {
                 HistorySelectionIndicator(selected = selected)

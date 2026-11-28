@@ -265,6 +265,7 @@ fun HistoryDetailHeader(
             kind = kind,
             firstPercentage = firstPercentage,
             lastPercentage = lastPercentage,
+            modifier = Modifier.offset(x = (-2).dp),
             size = HistoryBadgeSize.PROMINENT
         )
     }
