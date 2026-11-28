@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -70,11 +71,13 @@ private fun CumulusTopBarSurface(
 fun CumulusBackTopBar(
     title: String,
     onBack: () -> Unit,
+    navigationIcon: (@Composable () -> Unit)? = null,
+    navigationContentDescription: String = "返回",
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
     Row(
         modifier = Modifier
-            .padding(top = 10.dp, start = 10.dp, end = 20.dp)
+            .padding(top = 10.dp, start = 10.dp, end = 12.dp)
             .defaultMinSize(minHeight = 50.dp)
             .fillMaxWidth(),
         horizontalArrangement = Arrangement.Start,
@@ -83,13 +86,18 @@ fun CumulusBackTopBar(
         TextButton(
             onClick = onBack,
             modifier = Modifier.size(50.dp),
-            shape = RoundedCornerShape(10.dp)
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = if (navigationIcon != null) PaddingValues(0.dp) else ButtonDefaults.TextButtonContentPadding
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.arrow_back),
-                contentDescription = "返回",
-                modifier = Modifier.size(32.dp)
-            )
+            if (navigationIcon != null) {
+                navigationIcon()
+            } else {
+                Image(
+                    painter = painterResource(id = R.drawable.arrow_back),
+                    contentDescription = navigationContentDescription,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
         }
         Text(
             modifier = Modifier

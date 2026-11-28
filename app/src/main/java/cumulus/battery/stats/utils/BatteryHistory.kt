@@ -444,9 +444,9 @@ private fun directedSessionDelta(kind: SessionKind, firstPercentage: Int, lastPe
 fun historySessionTitle(kind: SessionKind, firstPercentage: Int, lastPercentage: Int): String {
     val delta = directedSessionDelta(kind, firstPercentage, lastPercentage)
     return when {
-        delta > 0 -> if (kind == SessionKind.CHARGING) "充入 ${delta}%" else "使用 ${delta}%"
-        delta < 0 -> if (kind == SessionKind.CHARGING) "回落 ${-delta}%" else "回升 ${-delta}%"
-        else -> if (kind == SessionKind.CHARGING) "充电 0%" else "放电 0%"
+        delta > 0 -> if (kind == SessionKind.CHARGING) "充入\u2009${delta}%" else "使用\u2009${delta}%"
+        delta < 0 -> if (kind == SessionKind.CHARGING) "回落\u2009${-delta}%" else "回升\u2009${-delta}%"
+        else -> if (kind == SessionKind.CHARGING) "充电\u20090%" else "放电\u20090%"
     }
 }
 

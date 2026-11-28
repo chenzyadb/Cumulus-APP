@@ -319,12 +319,12 @@ class BatteryHistoryTest {
     }
 
     @Test fun historySessionTitleFormatsAllDeltaDirections() {
-        assertEquals("充入 25%", historySessionTitle(SessionKind.CHARGING, 20, 45))
-        assertEquals("回落 3%", historySessionTitle(SessionKind.CHARGING, 45, 42))
-        assertEquals("充电 0%", historySessionTitle(SessionKind.CHARGING, 50, 50))
-        assertEquals("使用 18%", historySessionTitle(SessionKind.DISCHARGING, 80, 62))
-        assertEquals("回升 2%", historySessionTitle(SessionKind.DISCHARGING, 60, 62))
-        assertEquals("放电 0%", historySessionTitle(SessionKind.DISCHARGING, 60, 60))
+        assertEquals("充入\u200925%", historySessionTitle(SessionKind.CHARGING, 20, 45))
+        assertEquals("回落\u20093%", historySessionTitle(SessionKind.CHARGING, 45, 42))
+        assertEquals("充电\u20090%", historySessionTitle(SessionKind.CHARGING, 50, 50))
+        assertEquals("使用\u200918%", historySessionTitle(SessionKind.DISCHARGING, 80, 62))
+        assertEquals("回升\u20092%", historySessionTitle(SessionKind.DISCHARGING, 60, 62))
+        assertEquals("放电\u20090%", historySessionTitle(SessionKind.DISCHARGING, 60, 60))
     }
 
     @Test fun historySessionHeadlineFormatsAllDeltaDirections() {
