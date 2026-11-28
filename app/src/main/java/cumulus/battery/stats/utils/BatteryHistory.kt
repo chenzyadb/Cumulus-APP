@@ -16,6 +16,50 @@ const val HISTORY_WINDOW_SECONDS = 7L * 24 * 3600
 internal const val HISTORY_CHART_MAX_PADDING = 3600L
 // 12 missed screen-off samples (10s), or 60 screen-on samples (2s).
 const val HISTORY_GAP_SECONDS = 120L
+const val BATTERY_PLUGGED_WIRELESS_MASK = 4
+
+enum class ChargeSource { UNKNOWN, WIRED, WIRELESS }
+
+enum class HistoryFilterTier(val storageValue: String, val label: String) {
+    OFF("off", "关闭"),
+    STANDARD("standard", "标准"),
+    EXTENDED("extended", "扩展");
+
+    companion object {
+        fun fromStorage(raw: String?, legacyEnabled: Boolean): HistoryFilterTier =
+            entries.firstOrNull { it.storageValue == raw }
+                ?: if (legacyEnabled) STANDARD else OFF
+    }
+}
+
+data class HistoryFilterSpec(
+    val tier: HistoryFilterTier = HistoryFilterTier.STANDARD,
+    val showWirelessCharging: Boolean = true
+) {
+    val isNonDefault: Boolean
+        get() = tier != HistoryFilterTier.STANDARD || !showWirelessCharging
+
+    internal fun matches(session: HistorySessionSummary): Boolean {
+        if (!showWirelessCharging &&
+            session.ref.kind == SessionKind.CHARGING &&
+            session.chargeSource == ChargeSource.WIRELESS
+        ) {
+            return false
+        }
+        return when (tier) {
+            HistoryFilterTier.OFF -> true
+            HistoryFilterTier.STANDARD -> !session.isShortZeroChange
+            HistoryFilterTier.EXTENDED -> {
+                val absDelta = kotlin.math.abs(session.lastPercentage - session.firstPercentage)
+                when {
+                    absDelta == 0 -> false
+                    session.ref.kind == SessionKind.CHARGING -> absDelta >= 5
+                    else -> absDelta >= 5 || session.duration >= 2 * 3600L
+                }
+            }
+        }
+    }
+}
 
 enum class HistoryNetwork(val code: Int) {
     WLAN(1), CELLULAR(2), UNKNOWN(0);
@@ -48,15 +92,23 @@ data class HistorySample(
     val networkType: Int = 0,
     val powerConnected: Int = -1,
     val powerEvent: Int = 0,
-    val captureId: Long = 0
+    val captureId: Long = 0,
+    val pluggedType: Int = 0
 ) {
-    fun toRecord() = BatteryStatsItem(timestamp, packageName, status, percentage, power, temperature, networkType, powerConnected, powerEvent, captureId)
+    fun toRecord() = BatteryStatsItem(timestamp, packageName, status, percentage, power, temperature, networkType, powerConnected, powerEvent, captureId, pluggedType)
     companion object {
         fun from(row: BatteryStatsItem) = HistorySample(row.timestamp, row.packageName,
             row.batteryStatus, row.batteryPercentage, row.batteryPower, row.batteryTemperature,
-            row.networkType, row.powerConnected, row.powerEvent, row.captureId)
+            row.networkType, row.powerConnected, row.powerEvent, row.captureId, row.pluggedType)
     }
 }
+
+data class DeletedSessionKey(
+    val kind: SessionKind,
+    val firstTimestamp: Long,
+    val lastTimestamp: Long,
+    val digest: String
+)
 
 data class SessionRef(
     val kind: SessionKind,
@@ -69,6 +121,18 @@ data class SessionRef(
     val start: SessionBoundary,
     val end: SessionBoundary
 ) : Serializable
+
+fun SessionRef.toDeletedKey(): DeletedSessionKey =
+    DeletedSessionKey(kind, firstTimestamp, lastTimestamp, digest)
+
+internal fun chargeSourceFromSamples(kind: SessionKind, samples: List<HistorySample>): ChargeSource {
+    if (kind != SessionKind.CHARGING) return ChargeSource.UNKNOWN
+    val known = samples.map { it.pluggedType }.filter { it > 0 }
+    if (known.isEmpty()) return ChargeSource.UNKNOWN
+    val wireless = known.count { (it and BATTERY_PLUGGED_WIRELESS_MASK) != 0 }
+    val wired = known.size - wireless
+    return if (wireless > 0 && wireless >= wired) ChargeSource.WIRELESS else ChargeSource.WIRED
+}
 
 data class Session(val ref: SessionRef, val samples: List<HistorySample>, val endpoint: HistorySample) {
     val duration: Long get() = ref.lastTimestamp - ref.firstTimestamp
@@ -92,14 +156,24 @@ class HistoryChart(val start: Long, val end: Long,
         else ((timestamp - start).toDouble() / (end - start)).toFloat()
 }
 
-internal data class HistorySessionSummary(val ref: SessionRef, val firstPercentage: Int, val lastPercentage: Int) {
+internal data class HistorySessionSummary(
+    val ref: SessionRef,
+    val firstPercentage: Int,
+    val lastPercentage: Int,
+    val chargeSource: ChargeSource = ChargeSource.UNKNOWN
+) {
     val duration: Long get() = ref.lastTimestamp - ref.firstTimestamp
 }
 
 internal val HistorySessionSummary.isShortZeroChange: Boolean
     get() = firstPercentage == lastPercentage && duration < 10 * 60L
 
-internal fun Session.summary() = HistorySessionSummary(ref, samples.first().percentage, endpoint.percentage)
+internal fun Session.summary() = HistorySessionSummary(
+    ref,
+    samples.first().percentage,
+    endpoint.percentage,
+    chargeSourceFromSamples(ref.kind, samples)
+)
 
 internal class HistoryData(val snapshot: HistorySnapshot) {
     val sessions: List<HistorySessionSummary> = snapshot.sessions.asReversed().map(Session::summary)
@@ -107,9 +181,8 @@ internal class HistoryData(val snapshot: HistorySnapshot) {
 
 internal fun visibleHistorySessions(
     sessions: List<HistorySessionSummary>,
-    hideShortZeroChange: Boolean
-): List<HistorySessionSummary> =
-    if (hideShortZeroChange) sessions.filterNot { it.isShortZeroChange } else sessions
+    filter: HistoryFilterSpec
+): List<HistorySessionSummary> = sessions.filter { filter.matches(it) }
 
 internal data class HistoryListPresentation(
     val groups: Map<String, List<HistorySessionSummary>>,
@@ -118,14 +191,50 @@ internal data class HistoryListPresentation(
 
 internal fun historySessionGroups(
     sessions: List<HistorySessionSummary>,
-    hideShortZeroChange: Boolean,
+    filter: HistoryFilterSpec,
     dayLabel: (Long) -> String
 ): HistoryListPresentation {
-    val visible = visibleHistorySessions(sessions, hideShortZeroChange)
+    val visible = visibleHistorySessions(sessions, filter)
     return HistoryListPresentation(
         groups = visible.groupBy { dayLabel(it.ref.firstTimestamp) },
         hiddenCount = sessions.size - visible.size
     )
+}
+
+internal data class HistorySelectionState(
+    val active: Boolean = false,
+    val selectedKeys: Set<DeletedSessionKey> = emptySet()
+) {
+    fun enter(key: DeletedSessionKey): HistorySelectionState =
+        HistorySelectionState(active = true, selectedKeys = setOf(key))
+
+    fun exit(): HistorySelectionState = HistorySelectionState()
+
+    fun toggle(key: DeletedSessionKey): HistorySelectionState {
+        if (!active) return this
+        val next = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+        return copy(selectedKeys = next)
+    }
+
+    fun toggleGroup(groupKeys: Collection<DeletedSessionKey>): HistorySelectionState {
+        if (!active || groupKeys.isEmpty()) return this
+        val groupSet = groupKeys.toSet()
+        val next = if (groupSet.all { it in selectedKeys }) selectedKeys - groupSet else selectedKeys + groupSet
+        return copy(selectedKeys = next)
+    }
+
+    fun toggleAll(visibleKeys: Collection<DeletedSessionKey>): HistorySelectionState {
+        if (!active || visibleKeys.isEmpty()) return this
+        val visibleSet = visibleKeys.toSet()
+        val next = if (visibleSet.all { it in selectedKeys }) selectedKeys - visibleSet else selectedKeys + visibleSet
+        return copy(selectedKeys = next)
+    }
+
+    fun pruneToVisible(visibleKeys: Set<DeletedSessionKey>): HistorySelectionState {
+        if (!active) return this
+        val pruned = selectedKeys.intersect(visibleKeys)
+        return if (pruned.size == selectedKeys.size) this else copy(selectedKeys = pruned)
+    }
 }
 
 class HistorySnapshot private constructor(
@@ -189,7 +298,11 @@ class HistorySnapshot private constructor(
     }
 
     companion object {
-        fun build(records: List<BatteryStatsItem>, now: Long): HistorySnapshot {
+        fun build(
+            records: List<BatteryStatsItem>,
+            now: Long,
+            deletedSessions: Set<DeletedSessionKey> = emptySet()
+        ): HistorySnapshot {
             val rows = records.asSequence().filter { it.timestamp in (now - HISTORY_WINDOW_SECONDS)..now }
                 .sortedBy { it.timestamp }.map { HistorySample.from(it) }.toList()
             val sessions = mutableListOf<Session>()
@@ -221,7 +334,12 @@ class HistorySnapshot private constructor(
                     candidate.add(row)
                 }
             }
-            return HistorySnapshot(sessions, rows, now)
+            val visibleSessions = if (deletedSessions.isEmpty()) {
+                sessions
+            } else {
+                sessions.filterNot { it.ref.toDeletedKey() in deletedSessions }
+            }
+            return HistorySnapshot(visibleSessions, rows, now)
         }
     }
 }
@@ -257,6 +375,7 @@ private fun digest(rows: List<HistorySample>): String {
         out.writeInt(name.size); out.write(name)
         out.writeInt(it.status); out.writeInt(it.percentage); out.writeInt(it.power); out.writeInt(it.temperature)
         out.writeInt(it.networkType); out.writeInt(it.powerConnected); out.writeInt(it.powerEvent); out.writeLong(it.captureId)
+        out.writeInt(it.pluggedType)
     } }
     return digest.digest().joinToString("") { "%02x".format(it) }
 }

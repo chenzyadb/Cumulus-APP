@@ -8,8 +8,8 @@ import java.util.TimeZone
 class BatteryHistoryTest {
     private fun row(t: Long, connected: Int = 0, event: Int = 0, status: Int = if (connected == 1) 2 else 3,
         percentage: Int = 50, power: Int = if (connected == 1) 5000 else -2000,
-        network: Int = 1, capture: Long = 1) =
-        BatteryStatsItem(t, "app", status, percentage, power, 30, network, connected, event, capture)
+        network: Int = 1, capture: Long = 1, pluggedType: Int = 0) =
+        BatteryStatsItem(t, "app", status, percentage, power, 30, network, connected, event, capture, pluggedType)
     private fun snapshot(vararg rows: BatteryStatsItem, now: Long = 1000) = HistorySnapshot.build(rows.toList(), now)
     private fun complete() = listOf(row(100, event = 2), row(102, percentage = 49), row(104, 1, 1))
 
@@ -94,6 +94,7 @@ class BatteryHistoryTest {
         val rows = complete()
         val ref = HistorySnapshot.build(rows, 1000).sessions.single().ref
         assertNull(HistorySnapshot.build(rows.map { if (it.timestamp == 102L) it.copy(networkType = 2) else it }, 1000).resolve(ref))
+        assertNull(HistorySnapshot.build(rows.map { if (it.timestamp == 102L) it.copy(pluggedType = 4) else it }, 1000).resolve(ref))
         assertNull(HistorySnapshot.build(rows.drop(1), 1000).resolve(ref))
         assertNull(HistorySnapshot.build(rows, HISTORY_WINDOW_SECONDS + 101).resolve(ref))
         assertNull(HistorySnapshot.build(rows.dropLast(1) + rows.last().copy(powerEvent = 0), 1000).resolve(ref))
@@ -140,11 +141,11 @@ class BatteryHistoryTest {
         assertEquals(3, unfiltered.size)
         assertEquals(
             listOf(1100L, 400L),
-            visibleHistorySessions(unfiltered, hideShortZeroChange = true).map { it.ref.firstTimestamp }
+            visibleHistorySessions(unfiltered, HistoryFilterSpec(tier = HistoryFilterTier.STANDARD)).map { it.ref.firstTimestamp }
         )
         assertEquals(
             listOf(1100L, 400L, 100L),
-            visibleHistorySessions(unfiltered, hideShortZeroChange = false).map { it.ref.firstTimestamp }
+            visibleHistorySessions(unfiltered, HistoryFilterSpec(tier = HistoryFilterTier.OFF)).map { it.ref.firstTimestamp }
         )
     }
 
@@ -159,13 +160,162 @@ class BatteryHistoryTest {
         val unfiltered = HistoryData(data).sessions
         assertEquals(3, unfiltered.size)
 
-        val filtered = historySessionGroups(unfiltered, hideShortZeroChange = true) { "day-$it" }
+        val filtered = historySessionGroups(unfiltered, HistoryFilterSpec(tier = HistoryFilterTier.STANDARD)) { "day-$it" }
         assertEquals(1, filtered.hiddenCount)
         assertEquals(listOf(1100L, 400L), filtered.groups.values.flatten().map { it.ref.firstTimestamp })
 
-        val shownAll = historySessionGroups(unfiltered, hideShortZeroChange = false) { "day-$it" }
+        val shownAll = historySessionGroups(unfiltered, HistoryFilterSpec(tier = HistoryFilterTier.OFF)) { "day-$it" }
         assertEquals(0, shownAll.hiddenCount)
         assertEquals(listOf(1100L, 400L, 100L), shownAll.groups.values.flatten().map { it.ref.firstTimestamp })
+    }
+
+    @Test fun chargeSourceFromSamplesClassifiesLegacyConnectLagWiredAndDischarging() {
+        val sample = { plugged: Int -> HistorySample.from(row(100, connected = 1, pluggedType = plugged)) }
+        assertEquals(ChargeSource.UNKNOWN, chargeSourceFromSamples(SessionKind.CHARGING, listOf(sample(0), sample(0))))
+        assertEquals(ChargeSource.WIRELESS, chargeSourceFromSamples(SessionKind.CHARGING, listOf(sample(0), sample(4), sample(4))))
+        assertEquals(ChargeSource.WIRED, chargeSourceFromSamples(SessionKind.CHARGING, listOf(sample(1), sample(1))))
+        assertEquals(ChargeSource.WIRELESS, chargeSourceFromSamples(SessionKind.CHARGING, listOf(sample(1), sample(4))))
+        assertEquals(ChargeSource.UNKNOWN, chargeSourceFromSamples(SessionKind.DISCHARGING, listOf(sample(4), sample(4))))
+    }
+
+    @Test fun filterSpecAppliesTiersAndWirelessChargingToggle() {
+        fun makeSummary(
+            kind: SessionKind,
+            start: Long,
+            duration: Long,
+            firstPct: Int,
+            lastPct: Int,
+            source: ChargeSource = ChargeSource.WIRED
+        ): HistorySessionSummary {
+            val ref = SessionRef(
+                kind = kind,
+                firstTimestamp = start,
+                lastTimestamp = start + duration,
+                sampleCount = 2,
+                digest = "d-$start",
+                previousDigest = "p-$start",
+                followingDigest = "f-$start",
+                start = SessionBoundary.STATE_CHANGE,
+                end = SessionBoundary.STATE_CHANGE
+            )
+            return HistorySessionSummary(ref, firstPct, lastPct, source)
+        }
+
+        val longTrickleZero = makeSummary(SessionKind.CHARGING, 100, 51 * 60L, 100, 100, ChargeSource.WIRED)
+        val fastCharge = makeSummary(SessionKind.CHARGING, 200, 4 * 60L, 51, 61, ChargeSource.WIRED)
+        val tinyCharge1 = makeSummary(SessionKind.CHARGING, 300, 6 * 60L, 66, 68, ChargeSource.WIRED)
+        val tinyCharge2 = makeSummary(SessionKind.CHARGING, 400, 12 * 60L, 65, 69, ChargeSource.WIRED)
+        val tinyDischarge = makeSummary(SessionKind.DISCHARGING, 500, 51 * 60L, 67, 63, ChargeSource.UNKNOWN)
+        val overnightStandby = makeSummary(SessionKind.DISCHARGING, 600, 3 * 3600L, 80, 77, ChargeSource.UNKNOWN)
+        val wirelessCharge = makeSummary(SessionKind.CHARGING, 700, 30 * 60L, 40, 70, ChargeSource.WIRELESS)
+        val legacyCharge = makeSummary(SessionKind.CHARGING, 800, 30 * 60L, 40, 70, ChargeSource.UNKNOWN)
+        val discharging = makeSummary(SessionKind.DISCHARGING, 900, 30 * 60L, 80, 60, ChargeSource.UNKNOWN)
+
+        val standard = HistoryFilterSpec(HistoryFilterTier.STANDARD, showWirelessCharging = true)
+        assertFalse(standard.isNonDefault)
+        assertTrue(standard.matches(longTrickleZero))
+        assertTrue(standard.matches(fastCharge))
+        assertTrue(standard.matches(tinyCharge1))
+        assertTrue(standard.matches(tinyCharge2))
+        assertTrue(standard.matches(tinyDischarge))
+        assertTrue(standard.matches(overnightStandby))
+
+        val extended = HistoryFilterSpec(HistoryFilterTier.EXTENDED, showWirelessCharging = true)
+        assertTrue(extended.isNonDefault)
+        assertFalse(extended.matches(longTrickleZero))
+        assertTrue(extended.matches(fastCharge))
+        assertFalse(extended.matches(tinyCharge1))
+        assertFalse(extended.matches(tinyCharge2))
+        assertFalse(extended.matches(tinyDischarge))
+        assertTrue(extended.matches(overnightStandby))
+
+        val hideWirelessOff = HistoryFilterSpec(HistoryFilterTier.OFF, showWirelessCharging = false)
+        assertTrue(hideWirelessOff.isNonDefault)
+        assertFalse(hideWirelessOff.matches(wirelessCharge))
+        assertTrue(hideWirelessOff.matches(legacyCharge))
+        assertTrue(hideWirelessOff.matches(discharging))
+        assertTrue(hideWirelessOff.matches(longTrickleZero))
+    }
+
+    @Test fun filterTierFromStorageFallsBackToLegacyPreference() {
+        assertEquals(HistoryFilterTier.OFF, HistoryFilterTier.fromStorage("off", legacyEnabled = true))
+        assertEquals(HistoryFilterTier.STANDARD, HistoryFilterTier.fromStorage("standard", legacyEnabled = false))
+        assertEquals(HistoryFilterTier.EXTENDED, HistoryFilterTier.fromStorage("extended", legacyEnabled = false))
+        assertEquals(HistoryFilterTier.STANDARD, HistoryFilterTier.fromStorage(null, legacyEnabled = true))
+        assertEquals(HistoryFilterTier.OFF, HistoryFilterTier.fromStorage(null, legacyEnabled = false))
+    }
+
+    @Test fun tombstoneDeletesMiddleSessionWithoutMutatingAdjacentSessionsOrChartContext() {
+        val rows = listOf(
+            row(100, connected = 0, event = 2, percentage = 90),
+            row(160, connected = 0, percentage = 85),
+            row(200, connected = 1, event = 1, percentage = 80, pluggedType = 4),
+            row(260, connected = 1, percentage = 85, pluggedType = 4),
+            row(300, connected = 0, event = 2, percentage = 90),
+            row(360, connected = 0, percentage = 88),
+            row(400, connected = 1, event = 1, percentage = 85, pluggedType = 1)
+        )
+        val full = HistorySnapshot.build(rows, now = 500)
+        assertEquals(3, full.sessions.size)
+        val prevBefore = full.sessions[0]
+        val middle = full.sessions[1]
+        val nextBefore = full.sessions[2]
+        assertEquals(ChargeSource.WIRELESS, middle.summary().chargeSource)
+
+        val after = HistorySnapshot.build(rows, now = 500, deletedSessions = setOf(middle.ref.toDeletedKey()))
+        assertEquals(2, after.sessions.size)
+        assertNull(after.resolve(middle.ref))
+
+        val prevAfter = after.resolve(prevBefore.ref)!!
+        val nextAfter = after.resolve(nextBefore.ref)!!
+        assertEquals(prevBefore.ref.digest, prevAfter.ref.digest)
+        assertEquals(prevBefore.samples, prevAfter.samples)
+        assertEquals(prevBefore.endpoint, prevAfter.endpoint)
+        assertEquals(nextBefore.ref.digest, nextAfter.ref.digest)
+        assertEquals(nextBefore.samples, nextAfter.samples)
+        assertEquals(nextBefore.endpoint, nextAfter.endpoint)
+
+        val prevChartBefore = full.chart(prevBefore)
+        val prevChartAfter = after.chart(prevAfter)
+        assertEquals(prevChartBefore.contextRuns, prevChartAfter.contextRuns)
+        assertEquals(prevChartBefore.selectedRuns, prevChartAfter.selectedRuns)
+
+        val nextChartBefore = full.chart(nextBefore)
+        val nextChartAfter = after.chart(nextAfter)
+        assertEquals(nextChartBefore.contextRuns, nextChartAfter.contextRuns)
+        assertEquals(nextChartBefore.selectedRuns, nextChartAfter.selectedRuns)
+    }
+
+    @Test fun selectionStateHandlesEnterToggleGroupAllAndPruneToVisible() {
+        val k1 = DeletedSessionKey(SessionKind.CHARGING, 100, 200, "a")
+        val k2 = DeletedSessionKey(SessionKind.DISCHARGING, 200, 300, "b")
+        val k3 = DeletedSessionKey(SessionKind.CHARGING, 300, 400, "c")
+
+        val entered = HistorySelectionState().enter(k1)
+        assertTrue(entered.active)
+        assertEquals(setOf(k1), entered.selectedKeys)
+
+        val toggled = entered.toggle(k2)
+        assertEquals(setOf(k1, k2), toggled.selectedKeys)
+        assertEquals(setOf(k2), toggled.toggle(k1).selectedKeys)
+
+        val groupAll = entered.toggleGroup(listOf(k1, k2))
+        assertEquals(setOf(k1, k2), groupAll.selectedKeys)
+        val groupNone = groupAll.toggleGroup(listOf(k1, k2))
+        assertEquals(emptySet<DeletedSessionKey>(), groupNone.selectedKeys)
+
+        val allSelected = entered.toggleAll(listOf(k1, k2, k3))
+        assertEquals(setOf(k1, k2, k3), allSelected.selectedKeys)
+        val allCleared = allSelected.toggleAll(listOf(k1, k2, k3))
+        assertEquals(emptySet<DeletedSessionKey>(), allCleared.selectedKeys)
+
+        val pruned = allSelected.pruneToVisible(setOf(k1, k3))
+        assertTrue(pruned.active)
+        assertEquals(setOf(k1, k3), pruned.selectedKeys)
+
+        val exited = pruned.exit()
+        assertFalse(exited.active)
+        assertTrue(exited.selectedKeys.isEmpty())
     }
 
     @Test fun historySessionTitleFormatsAllDeltaDirections() {

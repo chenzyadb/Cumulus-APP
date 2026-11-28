@@ -10,5 +10,6 @@ data class BatteryStatsItem(
     var networkType: Int = 0,
     var powerConnected: Int = -1,
     var powerEvent: Int = 0,
-    var captureId: Long = 0
+    var captureId: Long = 0,
+    var pluggedType: Int = 0
 )

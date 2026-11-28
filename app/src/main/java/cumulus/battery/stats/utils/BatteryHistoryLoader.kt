@@ -33,11 +33,11 @@ internal object BatteryHistoryLoader {
     fun get(context: Context): HistorySnapshotStore {
         val appContext = context.applicationContext
         return store ?: HistorySnapshotStore(CoroutineScope(SupervisorJob() + Dispatchers.IO), ::GetTimeStamp) { now ->
-            val records = historyTrace("History SQLite") {
-                BatteryDataSQLHelper(appContext).use { it.readHistory(now) }
+            val input = historyTrace("History SQLite") {
+                BatteryDataSQLHelper(appContext).use { it.readHistorySnapshotInput(now) }
             }
             historyTrace("History sessions") {
-                HistoryData(HistorySnapshot.build(records, now))
+                HistoryData(HistorySnapshot.build(input.records, now, input.deletedSessions))
             }
         }.also { store = it }
     }

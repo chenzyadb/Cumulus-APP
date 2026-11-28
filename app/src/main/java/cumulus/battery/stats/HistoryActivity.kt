@@ -29,7 +29,7 @@ import java.util.TimeZone
 class HistoryActivity : ComponentActivity() {
     private val history by lazy { BatteryHistoryLoader.get(applicationContext) }
     private var state: HistoryLoadState<List<HistorySessionSummary>> by mutableStateOf(HistoryLoadState.Loading)
-    private var filterEnabled by mutableStateOf(true)
+    private var filterSpec by mutableStateOf(HistoryFilterSpec())
     private var displayClock by mutableLongStateOf(GetTimeStamp())
     private var displayZoneId by mutableStateOf(TimeZone.getDefault().id)
     private var shown: HistorySnapshotStore.State? = null
@@ -44,7 +44,7 @@ class HistoryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         BatteryStatsProvider.init(applicationContext)
-        filterEnabled = BatteryStatsProvider.isHistoryFilterEnabled()
+        filterSpec = BatteryStatsProvider.getHistoryFilterSpec()
         show(history.warm())
         setCumulusContent {
             val current = state
@@ -52,9 +52,9 @@ class HistoryActivity : ComponentActivity() {
             val zoneId = displayZoneId
             val wallClockEncoding = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
             val zone = remember(zoneId) { TimeZone.getTimeZone(zoneId) }
-            val presentation = remember(current, filterEnabled, clock, zoneId) {
+            val presentation = remember(current, filterSpec, clock, zoneId) {
                 val sessions = (current as? HistoryLoadState.Ready)?.value ?: return@remember null
-                historySessionGroups(sessions, filterEnabled) {
+                historySessionGroups(sessions, filterSpec) {
                     historyDayHeading(it, clock, wallClockEncoding, zone)
                 }
             }
@@ -64,8 +64,11 @@ class HistoryActivity : ComponentActivity() {
                 loadingMessage = if (current is HistoryLoadState.Loading) "正在读取历史记录…" else null,
                 itemSpacing = 8.dp,
                 topBarAction = {
-                    HistoryFilterChip(enabled = filterEnabled) {
-                        toggleFilter(!filterEnabled)
+                    HistoryFilterChip(enabled = filterSpec.tier != HistoryFilterTier.OFF) {
+                        selectFilterTier(
+                            if (filterSpec.tier == HistoryFilterTier.OFF) HistoryFilterTier.STANDARD
+                            else HistoryFilterTier.OFF
+                        )
                     }
                 }
             ) {
@@ -80,7 +83,7 @@ class HistoryActivity : ComponentActivity() {
                         } else if (grouped.groups.isEmpty() && grouped.hiddenCount > 0) {
                             item {
                                 HistoryMessage("已隐藏 ${grouped.hiddenCount} 条短时无变化记录", "显示全部") {
-                                    toggleFilter(false)
+                                    selectFilterTier(HistoryFilterTier.OFF)
                                 }
                             }
                         }
@@ -109,10 +112,10 @@ class HistoryActivity : ComponentActivity() {
         load = lifecycleScope.launch { history.states.collect { show(history.current()) } }
     }
 
-    private fun toggleFilter(enabled: Boolean) {
-        if (filterEnabled == enabled) return
-        filterEnabled = enabled
-        BatteryStatsProvider.setHistoryFilterEnabled(enabled)
+    private fun selectFilterTier(tier: HistoryFilterTier) {
+        if (filterSpec.tier == tier) return
+        filterSpec = filterSpec.copy(tier = tier)
+        BatteryStatsProvider.setHistoryFilterTier(tier)
         updatePrefetch()
     }
 
@@ -134,7 +137,7 @@ class HistoryActivity : ComponentActivity() {
             clearPrefetch()
             return
         }
-        val refs = visibleHistorySessions(ready.data.sessions, filterEnabled).take(2).map { it.ref }
+        val refs = visibleHistorySessions(ready.data.sessions, filterSpec).take(2).map { it.ref }
         if (prefetch?.ready === ready && prefetch?.refs == refs) return
         clearPrefetch()
         if (refs.isEmpty()) return

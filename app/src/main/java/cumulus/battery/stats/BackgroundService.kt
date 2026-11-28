@@ -172,6 +172,11 @@ class BackgroundService : AccessibilityService() {
             !keyguardLockedBefore -> foregroundPkgName
             else -> "other"
         }
+        val pluggedType = if (powerEvent == 2) {
+            0
+        } else {
+            batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)?.coerceAtLeast(0) ?: 0
+        }
         BatteryStatsRecorder.addItem(
             pkgName,
             batteryStatus,
@@ -187,7 +192,8 @@ class BackgroundService : AccessibilityService() {
                 } ?: -1
             },
             powerEvent,
-            now
+            now,
+            pluggedType
         )
     }
 

@@ -7,6 +7,8 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.os.BatteryManager
 import androidx.core.content.edit
+import cumulus.battery.stats.utils.HistoryFilterSpec
+import cumulus.battery.stats.utils.HistoryFilterTier
 
 object BatteryStatsProvider {
     private var sharedPreferences: SharedPreferences? = null
@@ -184,7 +186,14 @@ object BatteryStatsProvider {
 
     fun setPreciseCurrent(preciseCurrent: Boolean) = setBoolean("preciseCurrent", preciseCurrent)
 
-    fun setHistoryFilterEnabled(enabled: Boolean) = setBoolean("historyFilterShortZero", enabled)
+    fun setHistoryFilterTier(tier: HistoryFilterTier) {
+        sharedPreferences?.edit {
+            putString("historyFilterTier", tier.storageValue)
+            putBoolean("historyFilterShortZero", tier != HistoryFilterTier.OFF)
+        }
+    }
+
+    fun setShowWirelessCharging(show: Boolean) = setBoolean("historyShowWirelessCharging", show)
 
     fun isDualBattery(): Boolean = getBoolean("dualBattery", false)
 
@@ -196,5 +205,12 @@ object BatteryStatsProvider {
 
     fun isPreciseCurrent(): Boolean = getBoolean("preciseCurrent", true)
 
-    fun isHistoryFilterEnabled(): Boolean = getBoolean("historyFilterShortZero", true)
+    fun getHistoryFilterSpec(): HistoryFilterSpec {
+        val rawTier = sharedPreferences?.getString("historyFilterTier", null)
+        val legacyEnabled = getBoolean("historyFilterShortZero", true)
+        return HistoryFilterSpec(
+            tier = HistoryFilterTier.fromStorage(rawTier, legacyEnabled),
+            showWirelessCharging = getBoolean("historyShowWirelessCharging", true)
+        )
+    }
 }

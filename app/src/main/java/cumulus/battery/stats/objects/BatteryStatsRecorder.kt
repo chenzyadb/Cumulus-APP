@@ -5,9 +5,10 @@ import android.os.Handler
 import android.os.Looper
 import cumulus.battery.stats.utils.BatteryDataSQLHelper
 import cumulus.battery.stats.utils.BatteryHistoryLoader
-import cumulus.battery.stats.utils.HistorySnapshotStore
 import cumulus.battery.stats.utils.BatteryStatsItem
+import cumulus.battery.stats.utils.DeletedSessionKey
 import cumulus.battery.stats.utils.GetTimeStamp
+import cumulus.battery.stats.utils.HistorySnapshotStore
 import java.util.concurrent.Executors
 
 object BatteryStatsRecorder {
@@ -28,9 +29,11 @@ object BatteryStatsRecorder {
 
     fun addItem(packageName: String, batteryStatus: Int, batteryPercentage: Int,
         batteryPower: Int, batteryTemperature: Int, networkType: Int = 0,
-        powerConnected: Int = -1, powerEvent: Int = 0, timestamp: Long = GetTimeStamp()) {
+        powerConnected: Int = -1, powerEvent: Int = 0, timestamp: Long = GetTimeStamp(),
+        pluggedType: Int = 0) {
         val item = BatteryStatsItem(timestamp, packageName, batteryStatus, batteryPercentage,
-            batteryPower, batteryTemperature, networkType, powerConnected, powerEvent, captureId)
+            batteryPower, batteryTemperature, networkType, powerConnected, powerEvent, captureId,
+            pluggedType)
         writer.execute {
             if (sqlHelper?.insert(item) == true) history?.committed(item)
         }
@@ -46,6 +49,33 @@ object BatteryStatsRecorder {
         writer.execute {
             val succeeded = try {
                 checkNotNull(sqlHelper).deleteAll()
+                true
+            } catch (e: Exception) {
+                e.printStackTrace()
+                false
+            } finally {
+                store.finishClear()
+            }
+            Handler(Looper.getMainLooper()).post { onComplete(succeeded) }
+        }
+    }
+
+    fun deleteHistorySessions(
+        context: Context,
+        keys: Collection<DeletedSessionKey>,
+        onComplete: (Boolean) -> Unit
+    ) {
+        if (keys.isEmpty()) {
+            Handler(Looper.getMainLooper()).post { onComplete(true) }
+            return
+        }
+        init(context)
+        val store = BatteryHistoryLoader.get(context)
+        val batch = keys.toList()
+        store.beginClear()
+        writer.execute {
+            val succeeded = try {
+                checkNotNull(sqlHelper).insertDeletedSessions(batch)
                 true
             } catch (e: Exception) {
                 e.printStackTrace()
