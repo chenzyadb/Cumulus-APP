@@ -79,6 +79,12 @@ private val HistoryDayHeaderTextStyle = HistoryMetricTextBase.copy(
     fontWeight = FontWeight.Medium
 )
 
+private val HistoryGroupSelectTextStyle = HistoryMetricTextBase.copy(
+    fontSize = 12.sp,
+    lineHeight = 16.sp,
+    fontWeight = FontWeight.Medium
+)
+
 private val HistoryRowTitleTextStyle = HistoryMetricTextBase.copy(
     fontSize = 17.sp,
     lineHeight = 22.sp,
@@ -267,8 +273,8 @@ fun HistoryDayHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 32.dp)
-            .padding(start = 16.dp, top = 8.dp, bottom = 2.dp),
+            .padding(start = 16.dp, top = 8.dp, bottom = 2.dp)
+            .defaultMinSize(minHeight = 28.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -298,8 +304,7 @@ fun HistoryDayHeader(
                 Text(
                     text = if (allGroupSelected) "取消全选" else "全选",
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = HistoryGroupSelectTextStyle,
                     color = if (enabled) pillTextColor else pillTextColor.copy(alpha = 0.35f),
                     maxLines = 1,
                     softWrap = false
