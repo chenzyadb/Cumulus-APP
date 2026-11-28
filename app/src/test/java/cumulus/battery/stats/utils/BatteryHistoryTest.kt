@@ -286,36 +286,75 @@ class BatteryHistoryTest {
         assertEquals(nextChartBefore.selectedRuns, nextChartAfter.selectedRuns)
     }
 
-    @Test fun selectionStateHandlesEnterToggleGroupAllAndPruneToVisible() {
+    @Test fun selectionModeHandlesLifecycleBatchPruneAndDeletingLocks() {
         val k1 = DeletedSessionKey(SessionKind.CHARGING, 100, 200, "a")
         val k2 = DeletedSessionKey(SessionKind.DISCHARGING, 200, 300, "b")
         val k3 = DeletedSessionKey(SessionKind.CHARGING, 300, 400, "c")
 
-        val entered = HistorySelectionState().enter(k1)
-        assertTrue(entered.active)
+        val idle: HistorySelectionMode = HistorySelectionMode.Idle
+        assertFalse(idle.isActive)
+        assertFalse(idle.isDeleting)
+        assertSame(idle, idle.toggle(k1))
+        assertSame(idle, idle.toggleBatch(listOf(k1)))
+        assertSame(idle, idle.requestDelete())
+        assertSame(idle, idle.dismissDelete())
+        assertSame(idle, idle.beginDelete())
+        assertSame(idle, idle.failDelete())
+        assertSame(idle, idle.pruneToVisible(setOf(k1)))
+
+        val entered = idle.enter(k1) as HistorySelectionMode.Active
+        assertTrue(entered.isActive)
+        assertFalse(entered.isDeleting)
         assertEquals(setOf(k1), entered.selectedKeys)
 
-        val toggled = entered.toggle(k2)
+        val toggled = entered.toggle(k2) as HistorySelectionMode.Active
         assertEquals(setOf(k1, k2), toggled.selectedKeys)
-        assertEquals(setOf(k2), toggled.toggle(k1).selectedKeys)
+        assertEquals(setOf(k2), (toggled.toggle(k1) as HistorySelectionMode.Active).selectedKeys)
 
-        val groupAll = entered.toggleGroup(listOf(k1, k2))
-        assertEquals(setOf(k1, k2), groupAll.selectedKeys)
-        val groupNone = groupAll.toggleGroup(listOf(k1, k2))
-        assertEquals(emptySet<DeletedSessionKey>(), groupNone.selectedKeys)
+        val batchAll = entered.toggleBatch(listOf(k1, k2)) as HistorySelectionMode.Active
+        assertEquals(setOf(k1, k2), batchAll.selectedKeys)
+        val batchNone = batchAll.toggleBatch(listOf(k1, k2)) as HistorySelectionMode.Active
+        assertEquals(emptySet<DeletedSessionKey>(), batchNone.selectedKeys)
+        assertSame(batchNone, batchNone.toggleBatch(emptyList()))
+        assertSame(batchNone, batchNone.requestDelete())
+        assertSame(batchNone, batchNone.beginDelete())
 
-        val allSelected = entered.toggleAll(listOf(k1, k2, k3))
+        val allSelected = entered.toggleBatch(listOf(k1, k2, k3)) as HistorySelectionMode.Active
         assertEquals(setOf(k1, k2, k3), allSelected.selectedKeys)
-        val allCleared = allSelected.toggleAll(listOf(k1, k2, k3))
-        assertEquals(emptySet<DeletedSessionKey>(), allCleared.selectedKeys)
 
-        val pruned = allSelected.pruneToVisible(setOf(k1, k3))
-        assertTrue(pruned.active)
-        assertEquals(setOf(k1, k3), pruned.selectedKeys)
+        val confirming = allSelected.requestDelete() as HistorySelectionMode.Active
+        assertTrue(confirming.confirmDelete)
+        assertFalse(confirming.deleting)
+        val dismissed = confirming.dismissDelete() as HistorySelectionMode.Active
+        assertFalse(dismissed.confirmDelete)
 
-        val exited = pruned.exit()
-        assertFalse(exited.active)
-        assertTrue(exited.selectedKeys.isEmpty())
+        val prunedWithConfirm = confirming.pruneToVisible(setOf(k1, k3)) as HistorySelectionMode.Active
+        assertEquals(setOf(k1, k3), prunedWithConfirm.selectedKeys)
+        assertTrue(prunedWithConfirm.confirmDelete)
+        val prunedEmpty = confirming.pruneToVisible(emptySet()) as HistorySelectionMode.Active
+        assertTrue(prunedEmpty.selectedKeys.isEmpty())
+        assertFalse(prunedEmpty.confirmDelete)
+
+        val deleting = confirming.beginDelete() as HistorySelectionMode.Active
+        assertFalse(deleting.confirmDelete)
+        assertTrue(deleting.deleting)
+        assertTrue(deleting.isDeleting)
+        assertSame(deleting, deleting.exit())
+        assertSame(deleting, deleting.enter(k2))
+        assertSame(deleting, deleting.toggle(k1))
+        assertSame(deleting, deleting.toggleBatch(listOf(k1, k2)))
+        assertSame(deleting, deleting.requestDelete())
+        assertSame(deleting, deleting.dismissDelete())
+        assertSame(deleting, deleting.beginDelete())
+        assertSame(deleting, deleting.pruneToVisible(emptySet()))
+
+        val recovered = deleting.failDelete() as HistorySelectionMode.Active
+        assertFalse(recovered.isDeleting)
+        assertEquals(setOf(k1, k2, k3), recovered.selectedKeys)
+
+        val exited = recovered.exit()
+        assertEquals(HistorySelectionMode.Idle, exited)
+        assertFalse(exited.isActive)
     }
 
     @Test fun historySessionTitleFormatsAllDeltaDirections() {

@@ -17,6 +17,8 @@ internal const val HISTORY_CHART_MAX_PADDING = 3600L
 // 12 missed screen-off samples (10s), or 60 screen-on samples (2s).
 const val HISTORY_GAP_SECONDS = 120L
 const val BATTERY_PLUGGED_WIRELESS_MASK = 4
+private const val EXTENDED_MIN_DELTA_PERCENT = 5
+private const val EXTENDED_MIN_DISCHARGE_SECONDS = 2 * 3600L
 
 enum class ChargeSource { UNKNOWN, WIRED, WIRELESS }
 
@@ -53,8 +55,8 @@ data class HistoryFilterSpec(
                 val absDelta = kotlin.math.abs(session.lastPercentage - session.firstPercentage)
                 when {
                     absDelta == 0 -> false
-                    session.ref.kind == SessionKind.CHARGING -> absDelta >= 5
-                    else -> absDelta >= 5 || session.duration >= 2 * 3600L
+                    session.ref.kind == SessionKind.CHARGING -> absDelta >= EXTENDED_MIN_DELTA_PERCENT
+                    else -> absDelta >= EXTENDED_MIN_DELTA_PERCENT || session.duration >= EXTENDED_MIN_DISCHARGE_SECONDS
                 }
             }
         }
@@ -127,11 +129,15 @@ fun SessionRef.toDeletedKey(): DeletedSessionKey =
 
 internal fun chargeSourceFromSamples(kind: SessionKind, samples: List<HistorySample>): ChargeSource {
     if (kind != SessionKind.CHARGING) return ChargeSource.UNKNOWN
-    val known = samples.map { it.pluggedType }.filter { it > 0 }
-    if (known.isEmpty()) return ChargeSource.UNKNOWN
-    val wireless = known.count { (it and BATTERY_PLUGGED_WIRELESS_MASK) != 0 }
-    val wired = known.size - wireless
-    return if (wireless > 0 && wireless >= wired) ChargeSource.WIRELESS else ChargeSource.WIRED
+    var wireless = 0
+    var wired = 0
+    for (sample in samples) {
+        val plugged = sample.pluggedType
+        if (plugged <= 0) continue
+        if ((plugged and BATTERY_PLUGGED_WIRELESS_MASK) != 0) wireless++ else wired++
+    }
+    if (wireless == 0 && wired == 0) return ChargeSource.UNKNOWN
+    return if (wireless >= wired) ChargeSource.WIRELESS else ChargeSource.WIRED
 }
 
 data class Session(val ref: SessionRef, val samples: List<HistorySample>, val endpoint: HistorySample) {
@@ -201,39 +207,74 @@ internal fun historySessionGroups(
     )
 }
 
-internal data class HistorySelectionState(
-    val active: Boolean = false,
-    val selectedKeys: Set<DeletedSessionKey> = emptySet()
-) {
-    fun enter(key: DeletedSessionKey): HistorySelectionState =
-        HistorySelectionState(active = true, selectedKeys = setOf(key))
+internal sealed interface HistorySelectionMode {
+    data object Idle : HistorySelectionMode
+    data class Active(
+        val selectedKeys: Set<DeletedSessionKey>,
+        val confirmDelete: Boolean = false,
+        val deleting: Boolean = false
+    ) : HistorySelectionMode
 
-    fun exit(): HistorySelectionState = HistorySelectionState()
+    val isActive: Boolean get() = this is Active
+    val isDeleting: Boolean get() = (this as? Active)?.deleting == true
 
-    fun toggle(key: DeletedSessionKey): HistorySelectionState {
-        if (!active) return this
-        val next = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
-        return copy(selectedKeys = next)
+    fun enter(key: DeletedSessionKey): HistorySelectionMode =
+        if (isDeleting) this else Active(selectedKeys = setOf(key))
+
+    fun exit(): HistorySelectionMode =
+        if (isDeleting) this else Idle
+
+    fun toggle(key: DeletedSessionKey): HistorySelectionMode {
+        val active = this as? Active ?: return this
+        if (active.deleting) return this
+        val next = if (key in active.selectedKeys) active.selectedKeys - key else active.selectedKeys + key
+        return active.copy(selectedKeys = next, confirmDelete = active.confirmDelete && next.isNotEmpty())
     }
 
-    fun toggleGroup(groupKeys: Collection<DeletedSessionKey>): HistorySelectionState {
-        if (!active || groupKeys.isEmpty()) return this
-        val groupSet = groupKeys.toSet()
-        val next = if (groupSet.all { it in selectedKeys }) selectedKeys - groupSet else selectedKeys + groupSet
-        return copy(selectedKeys = next)
+    fun toggleBatch(keys: Collection<DeletedSessionKey>): HistorySelectionMode {
+        val active = this as? Active ?: return this
+        if (active.deleting || keys.isEmpty()) return this
+        val keySet = if (keys is Set<DeletedSessionKey>) keys else keys.toSet()
+        val next = if (keySet.all { it in active.selectedKeys }) {
+            active.selectedKeys - keySet
+        } else {
+            active.selectedKeys + keySet
+        }
+        return active.copy(selectedKeys = next, confirmDelete = active.confirmDelete && next.isNotEmpty())
     }
 
-    fun toggleAll(visibleKeys: Collection<DeletedSessionKey>): HistorySelectionState {
-        if (!active || visibleKeys.isEmpty()) return this
-        val visibleSet = visibleKeys.toSet()
-        val next = if (visibleSet.all { it in selectedKeys }) selectedKeys - visibleSet else selectedKeys + visibleSet
-        return copy(selectedKeys = next)
+    fun requestDelete(): HistorySelectionMode {
+        val active = this as? Active ?: return this
+        if (active.deleting || active.selectedKeys.isEmpty()) return this
+        return active.copy(confirmDelete = true)
     }
 
-    fun pruneToVisible(visibleKeys: Set<DeletedSessionKey>): HistorySelectionState {
-        if (!active) return this
-        val pruned = selectedKeys.intersect(visibleKeys)
-        return if (pruned.size == selectedKeys.size) this else copy(selectedKeys = pruned)
+    fun dismissDelete(): HistorySelectionMode {
+        val active = this as? Active ?: return this
+        if (active.deleting || !active.confirmDelete) return this
+        return active.copy(confirmDelete = false)
+    }
+
+    fun beginDelete(): HistorySelectionMode {
+        val active = this as? Active ?: return this
+        if (active.deleting || active.selectedKeys.isEmpty()) return this
+        return active.copy(confirmDelete = false, deleting = true)
+    }
+
+    fun failDelete(): HistorySelectionMode {
+        val active = this as? Active ?: return this
+        return if (active.deleting) active.copy(deleting = false) else this
+    }
+
+    fun pruneToVisible(visibleKeys: Set<DeletedSessionKey>): HistorySelectionMode {
+        val active = this as? Active ?: return this
+        if (active.deleting) return this
+        val pruned = active.selectedKeys.intersect(visibleKeys)
+        if (pruned.size == active.selectedKeys.size) return this
+        return active.copy(
+            selectedKeys = pruned,
+            confirmDelete = active.confirmDelete && pruned.isNotEmpty()
+        )
     }
 }
 

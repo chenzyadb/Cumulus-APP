@@ -43,21 +43,7 @@ object BatteryStatsRecorder {
     fun getLatestRecord(): BatteryStatsItem? = sqlHelper?.readLatest()
     fun optimize() { writer.execute { sqlHelper?.optimize() } }
     fun deleteHistoryData(context: Context, onComplete: (Boolean) -> Unit) {
-        init(context)
-        val store = BatteryHistoryLoader.get(context)
-        store.beginClear()
-        writer.execute {
-            val succeeded = try {
-                checkNotNull(sqlHelper).deleteAll()
-                true
-            } catch (e: Exception) {
-                e.printStackTrace()
-                false
-            } finally {
-                store.finishClear()
-            }
-            Handler(Looper.getMainLooper()).post { onComplete(succeeded) }
-        }
+        mutateHistory(context, clearVisible = true, onComplete = onComplete) { it.deleteAll() }
     }
 
     fun deleteHistorySessions(
@@ -69,19 +55,30 @@ object BatteryStatsRecorder {
             Handler(Looper.getMainLooper()).post { onComplete(true) }
             return
         }
+        val batch = keys.toList()
+        mutateHistory(context, clearVisible = false, onComplete = onComplete) {
+            it.insertDeletedSessions(batch)
+        }
+    }
+
+    private fun mutateHistory(
+        context: Context,
+        clearVisible: Boolean,
+        onComplete: (Boolean) -> Unit,
+        action: (BatteryDataSQLHelper) -> Unit
+    ) {
         init(context)
         val store = BatteryHistoryLoader.get(context)
-        val batch = keys.toList()
-        store.beginClear()
+        store.beginMutation(clearVisible = clearVisible)
         writer.execute {
             val succeeded = try {
-                checkNotNull(sqlHelper).insertDeletedSessions(batch)
+                action(checkNotNull(sqlHelper))
                 true
             } catch (e: Exception) {
                 e.printStackTrace()
                 false
             } finally {
-                store.finishClear()
+                store.finishMutation()
             }
             Handler(Looper.getMainLooper()).post { onComplete(succeeded) }
         }

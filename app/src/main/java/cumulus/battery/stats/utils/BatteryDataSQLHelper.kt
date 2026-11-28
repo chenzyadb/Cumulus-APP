@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.core.database.sqlite.transaction
 
 class BatteryDataSQLHelper(context: Context) :
     SQLiteOpenHelper(context, "battery_data.db", null, 3) {
@@ -82,22 +83,18 @@ class BatteryDataSQLHelper(context: Context) :
             )
         """.trimIndent()
 
-        try {
-            dataBase.execSQL(createDeletedEntries)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        dataBase.execSQL(createDeletedEntries)
     }
 
     fun optimize() {
         try {
             val dataBase = writableDatabase
-            val cutoff = GetTimeStamp() - HISTORY_WINDOW_SECONDS
+            val cutoff = (GetTimeStamp() - HISTORY_WINDOW_SECONDS).toString()
             if (tableExists(dataBase, tableName)) {
-                dataBase.execSQL("DELETE FROM ${tableName} WHERE timestamp < ${cutoff}")
+                dataBase.delete(tableName, "timestamp < ?", arrayOf(cutoff))
             }
             if (tableExists(dataBase, deletedTableName)) {
-                dataBase.execSQL("DELETE FROM ${deletedTableName} WHERE lastTimestamp < ${cutoff}")
+                dataBase.delete(deletedTableName, "lastTimestamp < ?", arrayOf(cutoff))
             }
             dataBase.execSQL("PRAGMA synchronous = NORMAL")
             dataBase.execSQL("PRAGMA wal_checkpoint(FULL)")
@@ -148,25 +145,13 @@ class BatteryDataSQLHelper(context: Context) :
         if (keys.isEmpty()) return
         val dataBase = writableDatabase
         createDeletedTable(dataBase)
-        dataBase.beginTransaction()
-        try {
+        dataBase.transaction {
             for (key in keys) {
-                val values = ContentValues().apply {
-                    put("sessionKind", key.kind.name)
-                    put("firstTimestamp", key.firstTimestamp)
-                    put("lastTimestamp", key.lastTimestamp)
-                    put("digest", key.digest)
-                }
-                dataBase.insertWithOnConflict(
-                    deletedTableName,
-                    null,
-                    values,
-                    SQLiteDatabase.CONFLICT_IGNORE
+                execSQL(
+                    "INSERT OR IGNORE INTO $deletedTableName (sessionKind, firstTimestamp, lastTimestamp, digest) VALUES (?, ?, ?, ?)",
+                    arrayOf<Any>(key.kind.name, key.firstTimestamp, key.lastTimestamp, key.digest)
                 )
             }
-            dataBase.setTransactionSuccessful()
-        } finally {
-            dataBase.endTransaction()
         }
     }
 
@@ -219,11 +204,9 @@ class BatteryDataSQLHelper(context: Context) :
 
     fun readHistorySnapshotInput(now: Long): HistoryDatabaseSnapshot {
         val database = readableDatabase
-        database.beginTransactionNonExclusive()
-        try {
+        return database.transaction(exclusive = false) {
             if (!tableExists(database, tableName)) {
-                database.setTransactionSuccessful()
-                return HistoryDatabaseSnapshot(emptyList(), emptySet())
+                return@transaction HistoryDatabaseSnapshot(emptyList(), emptySet())
             }
             val cutoff = (now - HISTORY_WINDOW_SECONDS).toString()
             val records = mutableListOf<BatteryStatsItem>()
@@ -262,22 +245,15 @@ class BatteryDataSQLHelper(context: Context) :
                     }
                 }
             }
-            database.setTransactionSuccessful()
-            return HistoryDatabaseSnapshot(records, deletedSessions)
-        } finally {
-            database.endTransaction()
+            HistoryDatabaseSnapshot(records, deletedSessions)
         }
     }
 
     fun deleteAll() {
         val dataBase = writableDatabase
-        dataBase.beginTransaction()
-        try {
-            if (tableExists(dataBase, tableName)) dataBase.delete(tableName, null, null)
-            if (tableExists(dataBase, deletedTableName)) dataBase.delete(deletedTableName, null, null)
-            dataBase.setTransactionSuccessful()
-        } finally {
-            dataBase.endTransaction()
+        dataBase.transaction {
+            if (tableExists(dataBase, tableName)) delete(tableName, null, null)
+            if (tableExists(dataBase, deletedTableName)) delete(deletedTableName, null, null)
         }
     }
 

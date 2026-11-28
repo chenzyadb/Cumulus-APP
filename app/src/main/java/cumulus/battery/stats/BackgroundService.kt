@@ -172,11 +172,17 @@ class BackgroundService : AccessibilityService() {
             !keyguardLockedBefore -> foregroundPkgName
             else -> "other"
         }
-        val pluggedType = if (powerEvent == 2) {
-            0
-        } else {
-            batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)?.coerceAtLeast(0) ?: 0
+        val rawPlugged = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1) ?: -1
+        val powerConnected = when (powerEvent) {
+            1 -> 1
+            2 -> 0
+            else -> when {
+                rawPlugged < 0 -> -1
+                rawPlugged == 0 -> 0
+                else -> 1
+            }
         }
+        val pluggedType = if (powerEvent == 2) 0 else rawPlugged.coerceAtLeast(0)
         BatteryStatsRecorder.addItem(
             pkgName,
             batteryStatus,
@@ -184,13 +190,7 @@ class BackgroundService : AccessibilityService() {
             batteryPower,
             batteryTemperature,
             activeNetworkType(),
-            when (powerEvent) {
-                1 -> 1
-                2 -> 0
-                else -> batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)?.let {
-                    if (it < 0) -1 else if (it == 0) 0 else 1
-                } ?: -1
-            },
+            powerConnected,
             powerEvent,
             now,
             pluggedType

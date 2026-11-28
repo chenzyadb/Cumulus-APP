@@ -6,6 +6,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -148,6 +149,64 @@ class HistorySnapshotStoreTest {
             assertSame(original, store.current())
             assertNull(store.takeOverview(original, prepared.overview.session.ref))
             assertEquals(100L, prepare(store, original).overview.chart.start)
+        }
+    }
+
+    @Test
+    fun nonDestructiveMutationKeepsReadyMountedRejectsStaleReadsAndHandoffsAndRefreshes() = runBlocking {
+        val time = AtomicLong(220)
+        val staleReadStarted = CountDownLatch(1)
+        val releaseStaleRead = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val observed = java.util.Collections.synchronizedList(mutableListOf<HistorySnapshotStore.State>())
+        try {
+            withStore(time, { now ->
+                when (reads.incrementAndGet()) {
+                    1 -> HistorySnapshot.build(records, now)
+                    2 -> {
+                        staleReadStarted.countDown()
+                        check(releaseStaleRead.await(5, TimeUnit.SECONDS))
+                        HistorySnapshot.build(records, now)
+                    }
+                    else -> HistorySnapshot.build(emptyList(), now)
+                }
+            }) { store ->
+                store.warm()
+                val original = ready(store)
+                val collector = launch {
+                    store.states.collect { observed.add(it) }
+                }
+                try {
+                    val session = original.snapshot.sessions.single()
+                    val prepared = prepare(store, original)
+                    assertTrue(store.handOff(prepared))
+
+                    store.beginMutation(clearVisible = false)
+                    assertSame(original, store.current())
+                    assertNull(store.takeOverview(original, session.ref))
+                    assertFalse(store.handOff(prepared))
+                    assertNull(store.chartInput(original, session))
+                    store.finishMutation()
+                    assertTrue(staleReadStarted.await(5, TimeUnit.SECONDS))
+
+                    store.beginMutation(clearVisible = false)
+                    assertSame(original, store.current())
+                    assertFalse(store.handOff(prepared))
+                    store.finishMutation()
+                    releaseStaleRead.countDown()
+
+                    val refreshed = withTimeout(5000) {
+                        store.states.filterIsInstance<HistorySnapshotStore.State.Ready>().first { it !== original }
+                    }
+                    assertNull(refreshed.snapshot.resolve(session.ref))
+                    assertEquals(3, reads.get())
+                    assertTrue(observed.none { it is HistorySnapshotStore.State.Loading })
+                } finally {
+                    collector.cancel()
+                }
+            }
+        } finally {
+            releaseStaleRead.countDown()
         }
     }
 

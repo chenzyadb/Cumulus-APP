@@ -186,14 +186,12 @@ object BatteryStatsProvider {
 
     fun setPreciseCurrent(preciseCurrent: Boolean) = setBoolean("preciseCurrent", preciseCurrent)
 
-    fun setHistoryFilterTier(tier: HistoryFilterTier) {
+    fun setHistoryFilterSpec(spec: HistoryFilterSpec) {
         sharedPreferences?.edit {
-            putString("historyFilterTier", tier.storageValue)
-            putBoolean("historyFilterShortZero", tier != HistoryFilterTier.OFF)
+            putString("historyFilterTier", spec.tier.storageValue)
+            putBoolean("historyShowWirelessCharging", spec.showWirelessCharging)
         }
     }
-
-    fun setShowWirelessCharging(show: Boolean) = setBoolean("historyShowWirelessCharging", show)
 
     fun isDualBattery(): Boolean = getBoolean("dualBattery", false)
 

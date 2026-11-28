@@ -26,6 +26,7 @@ internal class HistorySnapshotStore(
     val states = mutableState.asStateFlow()
     private var started = false
     private var generation = 0L
+    private var stateGeneration = -1L
     private var clearsInProgress = 0
     private var reading = false
     private var readAt: Long? = null
@@ -46,7 +47,9 @@ internal class HistorySnapshotStore(
 
     private fun current(timestamp: Long): State {
         val ready = states.value as? State.Ready ?: return states.value
-        if (timestamp < ready.readAt || timestamp >= ready.snapshot.expiresAt) invalidate()
+        if (stateGeneration == generation && (timestamp < ready.readAt || timestamp >= ready.snapshot.expiresAt)) {
+            invalidate()
+        }
         return states.value
     }
 
@@ -58,20 +61,28 @@ internal class HistorySnapshotStore(
         if (item.powerEvent != 0 || (loadedAt != null && timestamp < loadedAt)) {
             invalidate()
         } else if (loadedAt != null) {
-            val latest = (states.value as? State.Ready)?.snapshot?.chartTailEnd
+            val latest = (states.value as? State.Ready)
+                ?.takeIf { stateGeneration == generation }
+                ?.snapshot?.chartTailEnd
                 ?: (loadedAt + HISTORY_CHART_MAX_PADDING)
             if (timestamp <= latest) tail[timestamp] = HistorySample.from(item)
         }
     }
 
     @Synchronized
-    fun beginClear() {
+    fun beginClear() = beginMutation(clearVisible = true)
+
+    @Synchronized
+    fun finishClear() = finishMutation()
+
+    @Synchronized
+    fun beginMutation(clearVisible: Boolean = true) {
         clearsInProgress++
-        invalidate()
+        invalidate(clearVisible = clearVisible)
     }
 
     @Synchronized
-    fun finishClear() {
+    fun finishMutation() {
         clearsInProgress--
         startRead()
     }
@@ -98,7 +109,7 @@ internal class HistorySnapshotStore(
     private fun isCurrent(prepared: PreparedHistoryOverview): Boolean {
         val timestamp = now()
         val ready = prepared.ready
-        if (current(timestamp) !== ready) return false
+        if (current(timestamp) !== ready || stateGeneration != generation) return false
         val session = prepared.session
         val samples = chartTail(session, timestamp).iterator()
         val tail = prepared.input.tail
@@ -111,7 +122,7 @@ internal class HistorySnapshotStore(
     @Synchronized
     fun chartInput(ready: State.Ready, session: Session): HistorySnapshot.ChartInput? {
         val timestamp = now()
-        if (current(timestamp) !== ready) return null
+        if (current(timestamp) !== ready || stateGeneration != generation) return null
         val samples = chartTail(session, timestamp).toList()
         return HistorySnapshot.ChartInput(
             ready.snapshot.chartBaseRows(session, timestamp, samples.firstOrNull()?.timestamp), samples
@@ -124,21 +135,29 @@ internal class HistorySnapshotStore(
         return if (first <= last) tail.subMap(first, true, last, true).values else emptyList()
     }
 
-    private fun invalidate() {
+    private fun isStateCurrent(): Boolean =
+        states.value is State.Ready && stateGeneration == generation
+
+    private fun invalidate(clearVisible: Boolean = true) {
         generation++
         expiry?.cancel()
         expiry = null
         readAt = null
         tail.clear()
         nextOverview = null
-        mutableState.value = State.Loading
+        if (clearVisible) {
+            stateGeneration = -1L
+            mutableState.value = State.Loading
+        }
         startRead()
     }
 
     private fun startRead() {
-        if (!started || clearsInProgress != 0 || reading || states.value is State.Ready) return
+        if (!started || clearsInProgress != 0 || reading || isStateCurrent()) return
         reading = true
-        mutableState.value = State.Loading
+        if (states.value !is State.Ready) {
+            mutableState.value = State.Loading
+        }
         scope.launch {
             while (true) {
                 val request = synchronized(this@HistorySnapshotStore) {
@@ -162,9 +181,11 @@ internal class HistorySnapshotStore(
                     if (version == generation) {
                         val currentTime = now()
                         if (data == null) {
+                            stateGeneration = -1L
                             mutableState.value = State.Failed
                         } else if (currentTime in timestamp until data.snapshot.expiresAt) {
                             tail.tailMap(data.snapshot.chartTailEnd, false).clear()
+                            stateGeneration = version
                             mutableState.value = State.Ready(data, timestamp)
                             scheduleExpiry(data.snapshot.expiresAt)
                         } else {
