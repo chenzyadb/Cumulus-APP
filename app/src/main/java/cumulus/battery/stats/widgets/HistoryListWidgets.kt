@@ -89,7 +89,7 @@ import cumulus.battery.stats.utils.SessionKind
 
 private val HistoryCardShape = RoundedCornerShape(10.dp)
 private val FilterMenuShape = RoundedCornerShape(16.dp)
-private val FilterMenuShadowPadding = 18.dp
+private val FilterMenuShadowPadding = 24.dp
 private val FilterMenuHorizontalMargin = 12.dp
 private val FilterMenuVerticalMargin = 8.dp
 private val FilterMenuEnterSpec = tween<Float>(durationMillis = 160, easing = FastOutSlowInEasing)
@@ -326,18 +326,31 @@ fun HistoryFilterButton(
                 onDismissRequest = { expanded = false },
                 properties = PopupProperties(focusable = true)
             ) {
-                Box(modifier = Modifier.padding(FilterMenuShadowPadding)) {
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            this.alpha = alpha
+                            val padPx = FilterMenuShadowPadding.toPx()
+                            val pivotX = if (size.width > 0f) {
+                                if (layoutDirection == LayoutDirection.Ltr) {
+                                    (size.width - padPx) / size.width
+                                } else {
+                                    padPx / size.width
+                                }
+                            } else if (layoutDirection == LayoutDirection.Ltr) {
+                                1f
+                            } else {
+                                0f
+                            }
+                            val pivotY = if (size.height > 0f) padPx / size.height else 0f
+                            transformOrigin = TransformOrigin(pivotX, pivotY)
+                        }
+                        .padding(FilterMenuShadowPadding)
+                ) {
                     Column(
                         modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                this.alpha = alpha
-                                transformOrigin = TransformOrigin(
-                                    pivotFractionX = if (layoutDirection == LayoutDirection.Ltr) 1f else 0f,
-                                    pivotFractionY = 0f
-                                )
-                            }
                             .dropShadow(
                                 shape = FilterMenuShape,
                                 shadow = Shadow(
