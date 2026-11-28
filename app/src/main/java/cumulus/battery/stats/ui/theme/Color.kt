@@ -13,7 +13,9 @@ open class CumulusColor(
     val badgeBlueBg: Color,
     val badgeBlueFg: Color,
     val badgeGreenBg: Color,
-    val badgeGreenFg: Color
+    val badgeGreenFg: Color,
+    val popupShadow: Color,
+    val popupBorder: Color
 )
 
 object CumulusLightColor : CumulusColor(
@@ -25,7 +27,9 @@ object CumulusLightColor : CumulusColor(
     badgeBlueBg = Color(0xFFE7F1FF),
     badgeBlueFg = Color(0xFF1A6AE6),
     badgeGreenBg = Color(0xFFE7F6EC),
-    badgeGreenFg = Color(0xFF1E7E45)
+    badgeGreenFg = Color(0xFF1E7E45),
+    popupShadow = Color(0x24000000),
+    popupBorder = Color(0x59E0E0E0)
 )
 
 object CumulusDarkColor : CumulusColor(
@@ -37,7 +41,9 @@ object CumulusDarkColor : CumulusColor(
     badgeBlueBg = Color(0xFF203B60),
     badgeBlueFg = Color(0xFF81B5FF),
     badgeGreenBg = Color(0xFF193826),
-    badgeGreenFg = Color(0xFF6DD595)
+    badgeGreenFg = Color(0xFF6DD595),
+    popupShadow = Color(0x7A000000),
+    popupBorder = Color(0xB3404040)
 )
 
 @Composable
