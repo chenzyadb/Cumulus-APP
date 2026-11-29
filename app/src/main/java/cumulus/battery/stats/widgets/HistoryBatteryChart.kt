@@ -33,11 +33,11 @@ fun HistoryBatteryChart(chart: HistoryChart, kind: SessionKind, duration: Long) 
     val ticks = historyTickTimes(chart.start, chart.end)
     val wlan = cumulusColor().blue
     val cellular = if (dark) Color(0xFF48CE79) else Color(0xFF20AA55)
-    val unknown = if (dark) Color(0xFFA7A7A7) else Color(0xFF737373)
+    val offline = if (dark) Color(0xFFA7A7A7) else Color(0xFF737373)
     fun networkColor(type: HistoryNetwork) = if (kind == SessionKind.CHARGING) cellular else when (type) {
         HistoryNetwork.WLAN -> wlan
         HistoryNetwork.CELLULAR -> cellular
-        HistoryNetwork.UNKNOWN -> unknown
+        HistoryNetwork.OFFLINE -> offline
     }
     HistoryCard {
         Column(verticalArrangement = Arrangement.spacedBy((-3).dp)) {
@@ -106,7 +106,7 @@ fun HistoryBatteryChart(chart: HistoryChart, kind: SessionKind, duration: Long) 
                     val label = when (type) {
                         HistoryNetwork.WLAN -> "WLAN"
                         HistoryNetwork.CELLULAR -> "蜂窝网络"
-                        HistoryNetwork.UNKNOWN -> "未知"
+                        HistoryNetwork.OFFLINE -> "离线"
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Spacer(Modifier.size(6.dp).background(networkColor(type), CircleShape))

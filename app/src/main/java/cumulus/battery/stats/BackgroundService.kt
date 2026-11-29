@@ -54,6 +54,8 @@ class BackgroundService : AccessibilityService() {
     private var lastScreenOffRecordTimestamp = 0L
     @Volatile
     private var lastForegroundPkgName: String? = null
+    @Volatile
+    private var lastOnlineNetwork: HistoryNetwork? = null
 
     private var receiverRegistered = false
     private val powerReceiver = object : BroadcastReceiver() {
@@ -197,23 +199,37 @@ class BackgroundService : AccessibilityService() {
         )
     }
 
-    private fun activeNetworkType(): Int = try {
-        val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
-        val caps = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
-        caps?.let {
-            val wifiAware = Build.VERSION.SDK_INT >= 26 && it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI_AWARE)
-            val lowpan = Build.VERSION.SDK_INT >= 27 && it.hasTransport(NetworkCapabilities.TRANSPORT_LOWPAN)
-            val usb = Build.VERSION.SDK_INT >= 31 && it.hasTransport(NetworkCapabilities.TRANSPORT_USB)
-            val thread = Build.VERSION.SDK_INT >= 34 && it.hasTransport(NetworkCapabilities.TRANSPORT_THREAD)
-            HistoryNetwork.fromTransports(
-                wifi = it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
-                cellular = it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
-                other = wifiAware || lowpan || usb || thread ||
-                    it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                    it.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)
+    private fun activeNetworkType(): Int {
+        return try {
+            val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            val caps = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
+            if (caps == null) {
+                lastOnlineNetwork = null
+                return HistoryNetwork.OFFLINE.code
+            }
+            val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            val cellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            val other = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                (Build.VERSION.SDK_INT >= 26 && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI_AWARE)) ||
+                (Build.VERSION.SDK_INT >= 27 && caps.hasTransport(NetworkCapabilities.TRANSPORT_LOWPAN)) ||
+                (Build.VERSION.SDK_INT >= 31 && caps.hasTransport(NetworkCapabilities.TRANSPORT_USB)) ||
+                (Build.VERSION.SDK_INT >= 34 && caps.hasTransport(NetworkCapabilities.TRANSPORT_THREAD))
+            val resolved = HistoryNetwork.classify(
+                hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                wifi = wifi,
+                cellular = cellular,
+                other = other,
+                previousOnline = lastOnlineNetwork
             )
-        }?.code ?: HistoryNetwork.UNKNOWN.code
-    } catch (_: Exception) { HistoryNetwork.UNKNOWN.code }
+            lastOnlineNetwork = resolved.takeIf { it != HistoryNetwork.OFFLINE }
+            resolved.code
+        } catch (_: Exception) {
+            lastOnlineNetwork = null
+            HistoryNetwork.OFFLINE.code
+        }
+    }
 
     private fun getBatteryChangedIntent(context: Context): Intent? {
         return try {
@@ -329,6 +345,7 @@ class BackgroundService : AccessibilityService() {
 
     private fun restartTimer() {
         stopTimer()
+        lastOnlineNetwork = null
 
         timerIdle = !updateScreenState() && !isCharging()
         val newTimer = Timer("BatteryStatsTimer", true)

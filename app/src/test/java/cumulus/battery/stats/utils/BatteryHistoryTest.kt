@@ -421,12 +421,79 @@ class BatteryHistoryTest {
         )
     }
 
-    @Test fun onlyOneReportedTransportCanIdentifyUnderlyingNetwork() {
-        assertEquals(HistoryNetwork.WLAN, HistoryNetwork.fromTransports(wifi = true, cellular = false))
-        assertEquals(HistoryNetwork.CELLULAR, HistoryNetwork.fromTransports(wifi = false, cellular = true))
-        assertEquals(HistoryNetwork.UNKNOWN, HistoryNetwork.fromTransports(wifi = true, cellular = true))
-        assertEquals(HistoryNetwork.UNKNOWN, HistoryNetwork.fromTransports(wifi = false, cellular = false))
-        assertEquals(HistoryNetwork.UNKNOWN, HistoryNetwork.fromTransports(wifi = true, cellular = false, other = true))
+    @Test fun networkClassifyTightensToThreeStatesAndPreservesOnlineFallback() {
+        assertEquals(
+            HistoryNetwork.OFFLINE,
+            HistoryNetwork.classify(hasInternet = false, wifi = true, cellular = false, other = false)
+        )
+        assertEquals(
+            HistoryNetwork.OFFLINE,
+            HistoryNetwork.classify(
+                hasInternet = false,
+                wifi = false,
+                cellular = false,
+                other = true,
+                previousOnline = HistoryNetwork.CELLULAR
+            )
+        )
+        assertEquals(
+            HistoryNetwork.OFFLINE,
+            HistoryNetwork.classify(hasInternet = true, wifi = false, cellular = false, other = false)
+        )
+        assertEquals(
+            HistoryNetwork.WLAN,
+            HistoryNetwork.classify(hasInternet = true, wifi = true, cellular = false, other = false)
+        )
+        assertEquals(
+            HistoryNetwork.WLAN,
+            HistoryNetwork.classify(hasInternet = true, wifi = true, cellular = true, other = false)
+        )
+        assertEquals(
+            HistoryNetwork.CELLULAR,
+            HistoryNetwork.classify(hasInternet = true, wifi = false, cellular = true, other = false)
+        )
+        assertEquals(
+            HistoryNetwork.CELLULAR,
+            HistoryNetwork.classify(hasInternet = true, wifi = false, cellular = true, other = true)
+        )
+        assertEquals(
+            HistoryNetwork.WLAN,
+            HistoryNetwork.classify(hasInternet = true, wifi = false, cellular = false, other = true)
+        )
+        assertEquals(
+            HistoryNetwork.WLAN,
+            HistoryNetwork.classify(
+                hasInternet = true,
+                wifi = false,
+                cellular = false,
+                other = true,
+                previousOnline = HistoryNetwork.OFFLINE
+            )
+        )
+        assertEquals(
+            HistoryNetwork.WLAN,
+            HistoryNetwork.classify(
+                hasInternet = true,
+                wifi = false,
+                cellular = false,
+                other = true,
+                previousOnline = HistoryNetwork.WLAN
+            )
+        )
+        assertEquals(
+            HistoryNetwork.CELLULAR,
+            HistoryNetwork.classify(
+                hasInternet = true,
+                wifi = false,
+                cellular = false,
+                other = true,
+                previousOnline = HistoryNetwork.CELLULAR
+            )
+        )
+        assertEquals(HistoryNetwork.WLAN, HistoryNetwork.fromCode(1))
+        assertEquals(HistoryNetwork.CELLULAR, HistoryNetwork.fromCode(2))
+        assertEquals(HistoryNetwork.OFFLINE, HistoryNetwork.fromCode(0))
+        assertEquals(HistoryNetwork.OFFLINE, HistoryNetwork.fromCode(99))
     }
 
     @Test fun dischargeLegendUsesSelectedSegmentsAndIsolatedPointsWithoutContext() {
@@ -439,7 +506,7 @@ class BatteryHistoryTest {
             row(702, 1, network = 1)
         )
         val chart = data.chart(data.sessions.single())
-        assertEquals(listOf(HistoryNetwork.CELLULAR, HistoryNetwork.UNKNOWN), chart.networks)
+        assertEquals(listOf(HistoryNetwork.CELLULAR, HistoryNetwork.OFFLINE), chart.networks)
         assertEquals(listOf(listOf(100L, 102L)), chart.selectedSegments.map { run -> run.map { it.timestamp } })
         assertEquals(listOf(500L, 700L), chart.isolatedPoints.map { it.timestamp })
         assertEquals(listOf(100L), chart.endpoints.map { it.timestamp })

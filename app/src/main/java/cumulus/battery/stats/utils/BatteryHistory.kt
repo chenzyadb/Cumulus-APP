@@ -64,19 +64,26 @@ data class HistoryFilterSpec(
 }
 
 enum class HistoryNetwork(val code: Int) {
-    WLAN(1), CELLULAR(2), UNKNOWN(0);
+    WLAN(1), CELLULAR(2), OFFLINE(0);
 
     companion object {
         fun fromCode(code: Int): HistoryNetwork = when (code) {
             WLAN.code -> WLAN
             CELLULAR.code -> CELLULAR
-            else -> UNKNOWN
+            else -> OFFLINE
         }
 
-        fun fromTransports(wifi: Boolean, cellular: Boolean, other: Boolean = false): HistoryNetwork = when {
-            other || wifi == cellular -> UNKNOWN
+        fun classify(
+            hasInternet: Boolean,
+            wifi: Boolean,
+            cellular: Boolean,
+            other: Boolean,
+            previousOnline: HistoryNetwork? = null
+        ): HistoryNetwork = when {
+            !hasInternet || !(wifi || cellular || other) -> OFFLINE
             wifi -> WLAN
-            else -> CELLULAR
+            cellular -> CELLULAR
+            else -> previousOnline?.takeIf { it != OFFLINE } ?: WLAN
         }
     }
 }
