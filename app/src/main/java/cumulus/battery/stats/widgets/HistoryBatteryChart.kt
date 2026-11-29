@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.Alignment
@@ -22,7 +23,9 @@ import androidx.compose.ui.unit.sp
 import cumulus.battery.stats.ui.theme.cumulusColor
 import cumulus.battery.stats.utils.*
 
-@OptIn(ExperimentalLayoutApi::class)
+private val ChartLeftPadding = 5.dp
+private val ChartRightPadding = 36.dp
+
 @Composable
 fun HistoryBatteryChart(chart: HistoryChart, kind: SessionKind, duration: Long) {
     val dark = isSystemInDarkTheme()
@@ -46,71 +49,79 @@ fun HistoryBatteryChart(chart: HistoryChart, kind: SessionKind, duration: Long) 
             Text(DurationToText(duration), fontSize = 24.sp, fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary)
         }
-        Spacer(Modifier.padding(top = 12.dp).fillMaxWidth().height(180.dp)
-            .semantics { contentDescription = "电量曲线，纵轴0至100%" }
-            .drawWithCache {
-                val left = 5.dp.toPx()
-                val right = size.width - 36.dp.toPx()
-                val top = 8.dp.toPx()
-                val bottom = size.height - 30.dp.toPx()
-                fun point(sample: HistorySample) = Offset(left + chart.x(sample.timestamp) * (right - left),
-                    bottom - sample.percentage.coerceIn(0, 100) / 100f * (bottom - top))
-                val contexts = chart.contextRuns.filter { it.size > 1 }.map { smoothChartPath(it.map(::point)) }
-                val selected = chart.selectedSegments.map { samples ->
-                    val points = samples.map(::point)
-                    val line = smoothChartPath(points)
-                    val firstX = points.first().x
-                    val lastX = points.last().x
-                    val fill = if (lastX - firstX >= 12.dp.toPx()) chartFillPath(line, firstX, lastX, bottom) else null
-                    Triple(networkColor(HistoryNetwork.fromCode(samples.first().networkType)), line, fill)
-                }
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = secondary.toArgb()
-                    textSize = 10.sp.toPx()
-                }
-                val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                onDrawBehind {
-                    for (percentage in 0..100 step 25) {
-                        val y = bottom - percentage / 100f * (bottom - top)
-                        drawLine(secondary.copy(alpha = 0.13f), Offset(left, y), Offset(right, y),
-                            strokeWidth = 0.6.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
-                        drawContext.canvas.nativeCanvas.drawText("$percentage%", right + 6.dp.toPx(), y + 3.dp.toPx(), paint)
-                    }
-                    contexts.forEach { drawPath(it, secondary.copy(alpha = 0.18f), style = stroke) }
-                    selected.forEach { (color, line, fill) ->
-                        if (fill != null) drawPath(fill, Brush.verticalGradient(
-                            listOf(color.copy(alpha = 0.3f), color.copy(alpha = 0.01f)), top, bottom))
-                        drawPath(line, color, style = stroke)
-                    }
-                    chart.isolatedPoints.forEach { sample ->
-                        val color = networkColor(HistoryNetwork.fromCode(sample.networkType))
-                        drawCircle(color.copy(alpha = 0.6f), 1.8.dp.toPx(), point(sample))
-                    }
-                    chart.endpoints.forEach { sample ->
-                        val p = point(sample)
-                        drawCircle(surface, 3.3.dp.toPx(), p)
-                        drawCircle(networkColor(HistoryNetwork.fromCode(sample.networkType)), 3.3.dp.toPx(), p,
-                            style = Stroke(1.8.dp.toPx()))
-                    }
-                    ticks.forEachIndexed { index, timestamp ->
-                        paint.textAlign = when { ticks.size == 1 -> Paint.Align.CENTER; index == 0 -> Paint.Align.LEFT; index == ticks.lastIndex -> Paint.Align.RIGHT; else -> Paint.Align.CENTER }
-                        drawContext.canvas.nativeCanvas.drawText(historyLabel(timestamp, tickPattern), left + (right - left) * chart.x(timestamp),
-                            size.height - 5.dp.toPx(), paint)
-                    }
-                }
-            })
-        if (kind == SessionKind.DISCHARGING && chart.networks.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (type in chart.networks) {
-                    val label = when (type) {
-                        HistoryNetwork.WLAN -> "WLAN"
-                        HistoryNetwork.CELLULAR -> "蜂窝网络"
-                        HistoryNetwork.OFFLINE -> "离线"
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Spacer(Modifier.size(6.dp).background(networkColor(type), CircleShape))
-                        Text(label, fontSize = 11.sp, color = secondary)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val plotWidthDp = (maxWidth - ChartLeftPadding - ChartRightPadding).value.coerceAtLeast(0f)
+            val visual = remember(chart, plotWidthDp) {
+                chart.layout(plotWidthDp)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.padding(top = 12.dp).fillMaxWidth().height(180.dp)
+                    .semantics { contentDescription = "电量曲线，纵轴0至100%" }
+                    .drawWithCache {
+                        val left = ChartLeftPadding.toPx()
+                        val right = size.width - ChartRightPadding.toPx()
+                        val top = 8.dp.toPx()
+                        val bottom = size.height - 30.dp.toPx()
+                        fun point(sample: HistorySample) = Offset(left + chart.x(sample.timestamp) * (right - left),
+                            bottom - sample.percentage.coerceIn(0, 100) / 100f * (bottom - top))
+                        val contexts = visual.contextRuns.filter { it.size > 1 }.map { smoothChartPath(it.map(::point)) }
+                        val selected = visual.selectedSegments.map { segment ->
+                            val points = segment.samples.map(::point)
+                            val line = smoothChartPath(points)
+                            val firstX = points.first().x
+                            val lastX = points.last().x
+                            val fill = if (lastX > firstX) chartFillPath(line, firstX, lastX, bottom) else null
+                            Triple(networkColor(segment.network), line, fill)
+                        }
+                        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = secondary.toArgb()
+                            textSize = 10.sp.toPx()
+                        }
+                        val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        onDrawBehind {
+                            for (percentage in 0..100 step 25) {
+                                val y = bottom - percentage / 100f * (bottom - top)
+                                drawLine(secondary.copy(alpha = 0.13f), Offset(left, y), Offset(right, y),
+                                    strokeWidth = 0.6.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
+                                drawContext.canvas.nativeCanvas.drawText("$percentage%", right + 6.dp.toPx(), y + 3.dp.toPx(), paint)
+                            }
+                            contexts.forEach { drawPath(it, secondary.copy(alpha = 0.18f), style = stroke) }
+                            selected.forEach { (color, line, fill) ->
+                                if (fill != null) drawPath(fill, Brush.verticalGradient(
+                                    listOf(color.copy(alpha = 0.3f), color.copy(alpha = 0.01f)), top, bottom))
+                                drawPath(line, color, style = stroke)
+                            }
+                            visual.isolatedPoints.forEach { marker ->
+                                val color = networkColor(marker.network)
+                                drawCircle(color.copy(alpha = 0.6f), 1.8.dp.toPx(), point(marker.sample))
+                            }
+                            visual.endpoints.forEach { marker ->
+                                val p = point(marker.sample)
+                                drawCircle(surface, 3.3.dp.toPx(), p)
+                                drawCircle(networkColor(marker.network), 3.3.dp.toPx(), p,
+                                    style = Stroke(1.8.dp.toPx()))
+                            }
+                            ticks.forEachIndexed { index, timestamp ->
+                                paint.textAlign = when { ticks.size == 1 -> Paint.Align.CENTER; index == 0 -> Paint.Align.LEFT; index == ticks.lastIndex -> Paint.Align.RIGHT; else -> Paint.Align.CENTER }
+                                drawContext.canvas.nativeCanvas.drawText(historyLabel(timestamp, tickPattern), left + (right - left) * chart.x(timestamp),
+                                    size.height - 5.dp.toPx(), paint)
+                            }
+                        }
+                    })
+                if (kind == SessionKind.DISCHARGING && visual.networks.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (type in visual.networks) {
+                            val label = when (type) {
+                                HistoryNetwork.WLAN -> "WLAN"
+                                HistoryNetwork.CELLULAR -> "蜂窝网络"
+                                HistoryNetwork.OFFLINE -> "离线"
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Spacer(Modifier.size(6.dp).background(networkColor(type), CircleShape))
+                                Text(label, fontSize = 11.sp, color = secondary)
+                            }
+                        }
                     }
                 }
             }

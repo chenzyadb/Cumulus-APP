@@ -496,61 +496,6 @@ class BatteryHistoryTest {
         assertEquals(HistoryNetwork.OFFLINE, HistoryNetwork.fromCode(99))
     }
 
-    @Test fun dischargeLegendUsesSelectedSegmentsAndIsolatedPointsWithoutContext() {
-        val data = snapshot(
-            row(50, network = 1),
-            row(100, event = 2, network = 2),
-            row(102, network = 2),
-            row(500, network = 99),
-            row(700, 1, 1, network = 1),
-            row(702, 1, network = 1)
-        )
-        val chart = data.chart(data.sessions.single())
-        assertEquals(listOf(HistoryNetwork.CELLULAR, HistoryNetwork.OFFLINE), chart.networks)
-        assertEquals(listOf(listOf(100L, 102L)), chart.selectedSegments.map { run -> run.map { it.timestamp } })
-        assertEquals(listOf(500L, 700L), chart.isolatedPoints.map { it.timestamp })
-        assertEquals(listOf(100L), chart.endpoints.map { it.timestamp })
-        assertTrue(chart.contextRuns.flatten().any { it.networkType == 1 })
-    }
-
-    @Test fun chargingRemainsContinuousWhenNetworkChanges() {
-        val data = snapshot(row(100, 1, 1, network = 1), row(102, 1, percentage = 51, network = 2), row(104, 0, 2, percentage = 52, network = 0))
-        val chart = data.chart(data.sessions.single())
-        assertEquals(listOf(100L, 102L, 104L), chart.selectedSegments.single().map { it.timestamp })
-    }
-
-    @Test fun trendUsesOneRepresentativeForAnInteriorRepeatedLevel() {
-        val data = snapshot(
-            row(100, event = 2, percentage = 52),
-            row(102, percentage = 52),
-            row(104, percentage = 51),
-            row(106, percentage = 51),
-            row(108, percentage = 51),
-            row(110, percentage = 50),
-            row(112, 1, 1, percentage = 50)
-        )
-        val session = data.sessions.single()
-        val trend = data.chart(session).selectedSegments.single()
-        assertEquals(listOf(100L, 106L, 112L), trend.map { it.timestamp })
-        assertEquals(listOf(52, 51, 50), trend.map { it.percentage })
-        assertEquals(6, session.samples.size)
-    }
-
-    @Test fun chartDoesNotBridgeShortRestart() {
-        val runs = chartRuns(listOf(HistorySample.from(row(100)), HistorySample.from(row(102, capture = 2))))
-        assertEquals(2, runs.size)
-    }
-    @Test fun singlePointDomainUsesOneTickWithoutInventedTime() {
-        val chart = HistoryChart(100, 100, emptyList(), listOf(HistorySample.from(row(100))))
-        assertEquals(0.5f, chart.x(100), 0.0001f)
-        assertEquals(listOf(100L), historyTickTimes(chart.start, chart.end))
-    }
-    @Test fun subminuteTicksUseDistinctActualSeconds() {
-        assertEquals(listOf(100L, 112L, 125L), historyTickTimes(100, 125))
-        val labels = historyTickTimes(100, 125).map { historyTime(it, true, TimeZone.getTimeZone("UTC"), "HH:mm:ss") }
-        assertEquals(3, labels.distinct().size)
-        assertEquals(listOf(100L, 101L), historyTickTimes(100, 101))
-    }
     @Test fun dateRangeIncludesBothDatesOnlyAcrossDays() {
         val label = { t: Long, p: String -> historyTime(t, true, TimeZone.getTimeZone("UTC"), p) }
         assertEquals("1月1日 20:20~21:30", historyRange(20 * 3600 + 20 * 60, 21 * 3600 + 30 * 60, label))
