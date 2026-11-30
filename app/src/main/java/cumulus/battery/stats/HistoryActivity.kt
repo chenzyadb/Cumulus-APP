@@ -20,29 +20,24 @@ import cumulus.battery.stats.objects.BatteryStatsRecorder
 import cumulus.battery.stats.ui.theme.setCumulusContent
 import cumulus.battery.stats.utils.*
 import cumulus.battery.stats.widgets.*
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.util.TimeZone
 
 class HistoryActivity : ComponentActivity() {
     private val history by lazy { BatteryHistoryLoader.get(applicationContext) }
-    private var state: HistoryLoadState<List<HistorySessionSummary>> by mutableStateOf(HistoryLoadState.Loading)
+    private var state: HistorySnapshotStore.State by mutableStateOf(HistorySnapshotStore.State.InitialLoading)
     private var filterSpec by mutableStateOf(HistoryFilterSpec())
     private var selectionMode: HistorySelectionMode by mutableStateOf(HistorySelectionMode.Idle)
     private var displayClock by mutableLongStateOf(GetTimeStamp())
     private var displayZoneId by mutableStateOf(TimeZone.getDefault().id)
-    private var shown: HistorySnapshotStore.State? = null
     private var load: Job? = null
-    private var navigation: Job? = null
+    private var opening = false
     private var prefetch: Prefetch? = null
 
-    private class Prefetch(val ready: HistorySnapshotStore.State.Ready, val refs: List<SessionRef>) {
-        val jobs = mutableMapOf<SessionRef, Deferred<PreparedHistoryOverview?>>()
+    private class Prefetch(val ready: HistorySnapshotStore.Loaded, val refs: List<SessionRef>) {
+        val jobs = mutableListOf<Job>()
+        val completed = mutableMapOf<SessionRef, PreparedHistoryOverview>()
     }
 
     private data class HistoryRowDisplay(
@@ -74,6 +69,9 @@ class HistoryActivity : ComponentActivity() {
         show(history.warm())
         setCumulusContent {
             val current = state
+            val content = current as? HistorySnapshotStore.State.Content
+            val sessions = content?.sessions
+            val showLoading = historyReadHint(current is HistorySnapshotStore.State.InitialLoading)
             val clock = displayClock
             val zoneId = displayZoneId
             val currentMode = selectionMode
@@ -81,8 +79,8 @@ class HistoryActivity : ComponentActivity() {
             val selectedKeys = active?.selectedKeys.orEmpty()
             val wallClockEncoding = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
             val zone = remember(zoneId) { TimeZone.getTimeZone(zoneId) }
-            val display = remember(current, filterSpec, clock, zoneId) {
-                val sessions = (current as? HistoryLoadState.Ready)?.value ?: return@remember null
+            val display = remember(sessions, filterSpec, clock, zoneId) {
+                if (sessions == null) return@remember null
                 val grouped = historySessionGroups(sessions, filterSpec) {
                     historyDayHeading(it, clock, wallClockEncoding, zone)
                 }
@@ -140,13 +138,17 @@ class HistoryActivity : ComponentActivity() {
                 } else {
                     null
                 },
-                loadingMessage = if (current is HistoryLoadState.Loading) "正在读取历史记录…" else null,
                 itemSpacing = 8.dp,
                 trailingEndPadding = 12.dp,
+                beforeList = {
+                    if (content?.refresh == HistorySnapshotStore.Refresh.RefreshFailed) {
+                        HistoryRefreshMessage { history.warm() }
+                    }
+                },
                 topBarAction = {
                     if (active != null) {
                         HistoryDeleteAction(
-                            enabled = current is HistoryLoadState.Ready &&
+                            enabled = content != null &&
                                 active.selectedKeys.isNotEmpty() &&
                                 !active.deleting,
                             onClick = { selectionMode = selectionMode.requestDelete() }
@@ -166,12 +168,14 @@ class HistoryActivity : ComponentActivity() {
                 }
             ) {
                 when (current) {
-                    HistoryLoadState.Loading, HistoryLoadState.Unavailable -> Unit
-                    HistoryLoadState.Failed -> item {
+                    HistorySnapshotStore.State.InitialLoading -> if (showLoading) {
+                        item { HistoryMessage("正在读取历史记录…") }
+                    }
+                    HistorySnapshotStore.State.InitialFailure -> item {
                         HistoryMessage("历史记录读取失败", "重试") { history.warm() }
                     }
-                    is HistoryLoadState.Ready -> display?.let { listDisplay ->
-                        if (current.value.isEmpty()) {
+                    is HistorySnapshotStore.State.Content -> display?.let { listDisplay ->
+                        if (current.sessions.isEmpty()) {
                             item { HistoryMessage("暂无充放电记录") }
                         } else if (listDisplay.sections.isEmpty() && listDisplay.hiddenCount > 0) {
                             item {
@@ -208,7 +212,7 @@ class HistoryActivity : ComponentActivity() {
                                         if (currentMode.isActive) {
                                             toggleSelection(row.key)
                                         } else {
-                                            open(row.ref)
+                                            open(row)
                                         }
                                     },
                                     onLongClick = {
@@ -241,6 +245,7 @@ class HistoryActivity : ComponentActivity() {
         displayClock = GetTimeStamp()
         displayZoneId = TimeZone.getDefault().id
         show(history.warm())
+        updatePrefetch()
         load = lifecycleScope.launch { history.states.collect { show(history.current()) } }
     }
 
@@ -274,7 +279,7 @@ class HistoryActivity : ComponentActivity() {
 
     private fun pruneSelection() {
         if (!selectionMode.isActive || selectionMode.isDeleting) return
-        val sessions = (state as? HistoryLoadState.Ready)?.value ?: return
+        val sessions = (state as? HistorySnapshotStore.State.Content)?.sessions ?: return
         val visibleKeys = visibleHistorySessions(sessions, filterSpec)
             .mapTo(mutableSetOf()) { it.ref.toDeletedKey() }
         selectionMode = selectionMode.pruneToVisible(visibleKeys)
@@ -299,25 +304,22 @@ class HistoryActivity : ComponentActivity() {
     }
 
     private fun show(current: HistorySnapshotStore.State) {
-        if (shown === current) return
-        shown = current
-        state = when (current) {
-            HistorySnapshotStore.State.Loading -> HistoryLoadState.Loading
-            HistorySnapshotStore.State.Failed -> HistoryLoadState.Failed
-            is HistorySnapshotStore.State.Ready -> HistoryLoadState.Ready(current.data.sessions)
-        }
-        pruneSelection()
-        updatePrefetch(current as? HistorySnapshotStore.State.Ready)
+        if (state === current) return
+        val previous = state as? HistorySnapshotStore.State.Content
+        state = current
+        if (current is HistorySnapshotStore.State.Content && current.sessions != previous?.sessions) pruneSelection()
+        updatePrefetch(current)
     }
 
-    private fun updatePrefetch(
-        ready: HistorySnapshotStore.State.Ready? = history.current() as? HistorySnapshotStore.State.Ready
-    ) {
-        if (ready == null || selectionMode.isActive) {
+    private fun updatePrefetch(current: HistorySnapshotStore.State = history.current()) {
+        val content = (current as? HistorySnapshotStore.State.Content)
+            ?.takeIf { it.refresh == HistorySnapshotStore.Refresh.Fresh }
+        if (content == null || selectionMode.isActive || opening) {
             clearPrefetch()
             return
         }
-        val refs = visibleHistorySessions(ready.data.sessions, filterSpec).take(2).map { it.ref }
+        val ready = content.loaded
+        val refs = visibleHistorySessions(content.sessions, filterSpec).take(2).map { it.ref }
         if (prefetch?.ready === ready && prefetch?.refs == refs) return
         clearPrefetch()
         if (refs.isEmpty()) return
@@ -326,9 +328,11 @@ class HistoryActivity : ComponentActivity() {
         val root = window.decorView
         root.doOnPreDraw {
             root.post {
-                if (prefetch === request && navigation?.isActive != true && history.current() === ready) {
+                if (prefetch === request && !opening && history.isFresh(ready)) {
                     refs.forEach { ref ->
-                        request.jobs[ref] = lifecycleScope.async { history.prepareOverview(ready, ref) }
+                        request.jobs += lifecycleScope.launch {
+                            history.prepareOverview(ready, ref)?.let { request.completed[ref] = it }
+                        }
                     }
                 }
             }
@@ -336,41 +340,32 @@ class HistoryActivity : ComponentActivity() {
     }
 
     private fun clearPrefetch() {
-        prefetch?.jobs?.values?.forEach { it.cancel() }
+        prefetch?.jobs?.forEach { it.cancel() }
         prefetch = null
     }
 
-    private fun open(ref: SessionRef) {
-        navigation?.cancel()
-        navigation = lifecycleScope.launch {
-            val ready = history.current() as? HistorySnapshotStore.State.Ready
-            if (ready != null) {
-                val jobs = prefetch?.takeIf { it.ready === ready }?.jobs
-                jobs?.entries?.removeAll { (candidate, job) ->
-                    val cancel = candidate != ref && !job.isCompleted
-                    if (cancel) job.cancel()
-                    cancel
-                }
-                val warmed = try {
-                    jobs?.get(ref)?.await()
-                } catch (_: CancellationException) {
-                    currentCoroutineContext().ensureActive()
-                    null
-                }
-                if (warmed == null || !history.handOff(warmed)) {
-                    history.prepareOverview(ready, ref)?.let { history.handOff(it) }
-                }
-            }
-            startActivity(Intent(this@HistoryActivity, HistoryDetailActivity::class.java)
-                .putExtra(HistoryDetailActivity.EXTRA_SESSION, ref))
+    private fun open(row: HistoryRowDisplay) {
+        if (opening) return
+        opening = true
+        prefetch?.completed?.get(row.ref)?.let { history.handOff(it) }
+        clearPrefetch()
+        startActivity(Intent(this, HistoryDetailActivity::class.java)
+            .putExtra(HistoryDetailActivity.EXTRA_SESSION, row.ref)
+            .putExtra(HistoryDetailActivity.EXTRA_FIRST_PERCENTAGE, row.firstPercentage)
+            .putExtra(HistoryDetailActivity.EXTRA_LAST_PERCENTAGE, row.lastPercentage))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (opening) {
+            opening = false
+            updatePrefetch()
         }
     }
 
     override fun onStop() {
-        navigation?.cancel()
         load?.cancel()
         clearPrefetch()
-        shown = null
         super.onStop()
     }
 }

@@ -281,10 +281,23 @@ class HistorySnapshot private constructor(
         return current.takeIf { it.ref == ref }
     }
 
-    fun analysis(session: Session, now: Long = builtAt): BatteryStatsRecordAnalysis = BatteryStatsRecordAnalysis.forSession(
-        session, rowsBetween(now - HISTORY_WINDOW_SECONDS, session.ref.lastTimestamp).map { it.toRecord() })
+    fun analysis(session: Session, now: Long = builtAt): BatteryStatsRecordAnalysis =
+        analysisInput(session, now).analyzer()
+
+    internal class AnalysisInput(val session: Session, private val healthRows: List<HistorySample>) {
+        fun hasSameData(other: AnalysisInput): Boolean =
+            session.ref == other.session.ref && healthRows == other.healthRows
+
+        fun analyzer(): BatteryStatsRecordAnalysis =
+            BatteryStatsRecordAnalysis.forSession(session, healthRows.map(HistorySample::toRecord))
+    }
+
+    internal fun analysisInput(session: Session, now: Long): AnalysisInput =
+        AnalysisInput(session, rowsBetween(now - HISTORY_WINDOW_SECONDS, session.ref.lastTimestamp))
 
     internal data class ChartInput(val baseRows: IntRange, val tail: List<HistorySample>)
+
+    internal fun chartRows(input: ChartInput): List<HistorySample> = rowsIn(input.baseRows)
 
     internal fun chartBaseRows(session: Session, now: Long, tailStart: Long?): IntRange {
         val first = maxOf(session.ref.firstTimestamp - session.chartPadding, now - HISTORY_WINDOW_SECONDS)
@@ -297,7 +310,7 @@ class HistorySnapshot private constructor(
         chart(session, ChartInput(chartBaseRows(session, now, tail.firstOrNull()?.timestamp), tail))
 
     internal fun chart(session: Session, input: ChartInput, checkActive: () -> Unit = {}): HistoryChart {
-        val nearby = rowsIn(input.baseRows)
+        val nearby = chartRows(input)
         val context = if (input.tail.isEmpty()) nearby else nearby + input.tail
         val selected = session.samples + session.endpoint.copy(
             networkType = session.samples.last().networkType)

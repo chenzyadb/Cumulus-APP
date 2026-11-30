@@ -14,6 +14,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +40,7 @@ import cumulus.battery.stats.ui.theme.cumulusColor
 import cumulus.battery.stats.utils.SessionKind
 import cumulus.battery.stats.utils.historyRange
 import cumulus.battery.stats.utils.historyTime
+import kotlinx.coroutines.delay
 import java.util.TimeZone
 
 internal val HistoryMetricTextBase = TextStyle(
@@ -88,13 +91,6 @@ enum class HistoryBadgeSize(
     )
 }
 
-sealed interface HistoryLoadState<out T> {
-    data object Loading : HistoryLoadState<Nothing>
-    data class Ready<T>(val value: T) : HistoryLoadState<T>
-    data object Unavailable : HistoryLoadState<Nothing>
-    data object Failed : HistoryLoadState<Nothing>
-}
-
 fun historyLabel(timestamp: Long, pattern: String = "MM-dd HH:mm"): String =
     historyTime(timestamp, Build.VERSION.SDK_INT >= Build.VERSION_CODES.P, TimeZone.getDefault(), pattern)
 
@@ -103,10 +99,10 @@ fun HistoryPage(
     title: String,
     onBack: () -> Unit,
     navigationIcon: (@Composable () -> Unit)? = null,
-    loadingMessage: String? = null,
     itemSpacing: Dp = 10.dp,
     trailingEndPadding: Dp = 20.dp,
     topBarAction: @Composable RowScope.() -> Unit = {},
+    beforeList: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit
 ) {
     CumulusPageScaffold(
@@ -129,24 +125,16 @@ fun HistoryPage(
             }
         }
     ) { padding ->
-        if (loadingMessage != null) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .consumeWindowInsets(padding)
-                    .padding(start = 20.dp, end = 20.dp, top = 20.dp)
-            ) {
-                HistoryMessage(loadingMessage)
-            }
-        } else {
-            val layoutDirection = LocalLayoutDirection.current
-            val listState = rememberLazyListState()
+        val layoutDirection = LocalLayoutDirection.current
+        val listState = rememberLazyListState()
+        Column(
+            Modifier.fillMaxSize()
+                .padding(top = padding.calculateTopPadding())
+                .consumeWindowInsets(padding)
+        ) {
+            beforeList()
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = padding.calculateTopPadding())
-                    .consumeWindowInsets(padding),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 state = listState,
                 contentPadding = PaddingValues(
                     start = padding.calculateStartPadding(layoutDirection) + 20.dp,
@@ -158,6 +146,30 @@ fun HistoryPage(
                 content = content
             )
         }
+    }
+}
+
+@Composable
+internal fun historyReadHint(loading: Boolean): Boolean {
+    val show = remember(loading) { mutableStateOf(false) }
+    LaunchedEffect(loading) {
+        if (loading) {
+            delay(250)
+            show.value = true
+        }
+    }
+    return show.value
+}
+
+@Composable
+internal fun HistoryRefreshMessage(onRetry: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("历史记录更新失败", color = MaterialTheme.colorScheme.secondary, fontSize = 14.sp)
+        TextButton(onClick = onRetry) { Text("重试", color = cumulusColor().blue) }
     }
 }
 

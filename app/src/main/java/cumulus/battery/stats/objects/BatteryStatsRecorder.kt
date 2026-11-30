@@ -56,7 +56,7 @@ object BatteryStatsRecorder {
             return
         }
         val batch = keys.toList()
-        mutateHistory(context, clearVisible = false, onComplete = onComplete) {
+        mutateHistory(context, clearVisible = false, deletedKeys = batch, onComplete = onComplete) {
             it.insertDeletedSessions(batch)
         }
     }
@@ -64,6 +64,7 @@ object BatteryStatsRecorder {
     private fun mutateHistory(
         context: Context,
         clearVisible: Boolean,
+        deletedKeys: Collection<DeletedSessionKey> = emptyList(),
         onComplete: (Boolean) -> Unit,
         action: (BatteryDataSQLHelper) -> Unit
     ) {
@@ -71,14 +72,14 @@ object BatteryStatsRecorder {
         val store = BatteryHistoryLoader.get(context)
         store.beginMutation(clearVisible = clearVisible)
         writer.execute {
-            val succeeded = try {
+            var succeeded = false
+            try {
                 action(checkNotNull(sqlHelper))
-                true
+                succeeded = true
             } catch (e: Exception) {
                 e.printStackTrace()
-                false
             } finally {
-                store.finishMutation()
+                store.finishMutation(succeeded, deletedKeys)
             }
             Handler(Looper.getMainLooper()).post { onComplete(succeeded) }
         }
