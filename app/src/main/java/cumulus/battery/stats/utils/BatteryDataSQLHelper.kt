@@ -8,13 +8,21 @@ import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.sqlite.transaction
 
 class BatteryDataSQLHelper(context: Context) :
-    SQLiteOpenHelper(context, "battery_data.db", null, 3) {
+    SQLiteOpenHelper(context, "battery_data.db", null, 4) {
+
+    companion object {
+        private var instance: BatteryDataSQLHelper? = null
+
+        @Synchronized
+        internal fun get(context: Context): BatteryDataSQLHelper =
+            instance ?: BatteryDataSQLHelper(context.applicationContext).also { instance = it }
+    }
 
     private val tableName = "BatteryData"
     private val deletedTableName = "DeletedHistorySessions"
     private val columns = arrayOf("timestamp", "packageName", "batteryStatus", "batteryPercentage",
         "batteryPower", "batteryTemperature", "networkType", "powerConnected", "powerEvent",
-        "captureId", "pluggedType")
+        "captureId", "pluggedType", "sampleId", "elapsedRealtimeMs")
     private val deletedColumns = arrayOf("sessionKind", "firstTimestamp", "lastTimestamp", "digest")
 
     override fun onCreate(dataBase: SQLiteDatabase?) {
@@ -44,14 +52,22 @@ class BatteryDataSQLHelper(context: Context) :
                     dataBase.execSQL("ALTER TABLE $tableName ADD COLUMN $name INTEGER NOT NULL DEFAULT $default")
                 }
             }
+            dataBase.execSQL("ALTER TABLE $tableName RENAME TO BatteryDataLegacy")
+            createTable(dataBase)
+            val legacyColumns = columns.take(11).joinToString()
+            dataBase.execSQL(
+                "INSERT INTO $tableName ($legacyColumns) SELECT $legacyColumns FROM BatteryDataLegacy ORDER BY timestamp"
+            )
+            dataBase.execSQL("DROP TABLE BatteryDataLegacy")
         }
         createDeletedTable(dataBase)
     }
 
-    fun createTable(dataBase: SQLiteDatabase) {
+    private fun createTable(dataBase: SQLiteDatabase) {
         val createTableEntries = """
             CREATE TABLE IF NOT EXISTS ${tableName} (
-                timestamp INTEGER PRIMARY KEY,
+                sampleId INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp INTEGER NOT NULL,
                 packageName TEXT NOT NULL,
                 batteryStatus INTEGER NOT NULL,
                 batteryPercentage INTEGER NOT NULL,
@@ -61,15 +77,13 @@ class BatteryDataSQLHelper(context: Context) :
                 powerConnected INTEGER NOT NULL DEFAULT -1,
                 powerEvent INTEGER NOT NULL DEFAULT 0,
                 captureId INTEGER NOT NULL DEFAULT 0,
-                pluggedType INTEGER NOT NULL DEFAULT 0
+                pluggedType INTEGER NOT NULL DEFAULT 0,
+                elapsedRealtimeMs INTEGER
             )
         """.trimIndent()
 
-        try {
-            dataBase.execSQL(createTableEntries)
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
+        dataBase.execSQL(createTableEntries)
+        dataBase.execSQL("CREATE INDEX IF NOT EXISTS BatteryDataTimestamp ON $tableName(timestamp)")
     }
 
     fun createDeletedTable(dataBase: SQLiteDatabase) {
@@ -89,12 +103,16 @@ class BatteryDataSQLHelper(context: Context) :
     fun optimize() {
         try {
             val dataBase = writableDatabase
-            val cutoff = (GetTimeStamp() - HISTORY_WINDOW_SECONDS).toString()
+            val now = GetTimeStamp()
+            val cutoff = now - HISTORY_WINDOW_SECONDS
+            val legacyCutoff = legacyClock(now) - HISTORY_WINDOW_SECONDS
             if (tableExists(dataBase, tableName)) {
-                dataBase.delete(tableName, "timestamp < ?", arrayOf(cutoff))
+                dataBase.delete(tableName,
+                    "(elapsedRealtimeMs IS NULL AND timestamp < ?) OR (elapsedRealtimeMs IS NOT NULL AND timestamp < ?)",
+                    arrayOf(legacyCutoff.toString(), cutoff.toString()))
             }
             if (tableExists(dataBase, deletedTableName)) {
-                dataBase.delete(deletedTableName, "lastTimestamp < ?", arrayOf(cutoff))
+                dataBase.delete(deletedTableName, "lastTimestamp < ?", arrayOf(minOf(cutoff, legacyCutoff).toString()))
             }
             dataBase.execSQL("PRAGMA synchronous = NORMAL")
             dataBase.execSQL("PRAGMA wal_checkpoint(FULL)")
@@ -104,17 +122,8 @@ class BatteryDataSQLHelper(context: Context) :
         }
     }
 
-    @Synchronized
-    fun insert(item: BatteryStatsItem): Boolean {
-        val dataBase = writableDatabase
-        createTable(dataBase)
-
+    fun insert(item: BatteryStatsItem): BatteryStatsItem? {
         return try {
-            val existing = dataBase.query(tableName, arrayOf("powerEvent"), "timestamp = ?",
-                arrayOf(item.timestamp.toString()), null, null, null).use {
-                if (it.moveToFirst()) it.getInt(0) else 0
-            }
-            if (existing != 0 && item.powerEvent == 0) return false
             val contentValues = ContentValues()
             contentValues.apply {
                 put("timestamp", item.timestamp)
@@ -128,16 +137,13 @@ class BatteryDataSQLHelper(context: Context) :
                 put("powerEvent", item.powerEvent)
                 put("captureId", item.captureId)
                 put("pluggedType", item.pluggedType)
+                put("elapsedRealtimeMs", item.elapsedRealtimeMs)
             }
-            dataBase.insertWithOnConflict(
-                tableName,
-                null,
-                contentValues,
-                SQLiteDatabase.CONFLICT_REPLACE
-            ) != -1L
+            val sampleId = writableDatabase.insertOrThrow(tableName, null, contentValues)
+            item.copy(sampleId = sampleId)
         } catch (e: Exception) {
             e.printStackTrace()
-            false
+            null
         }
     }
 
@@ -165,7 +171,7 @@ class BatteryDataSQLHelper(context: Context) :
                 null,
                 null,
                 null,
-                "timestamp ASC"
+                "sampleId ASC"
             ).use { cursor ->
                 while (cursor.moveToNext()) {
                     val item = cursor.toRecord()
@@ -188,7 +194,7 @@ class BatteryDataSQLHelper(context: Context) :
                 null,
                 null,
                 null,
-                "timestamp DESC",
+                "sampleId DESC",
                 "1"
             ).use { cursor ->
                 if (cursor.moveToFirst()) {
@@ -202,32 +208,63 @@ class BatteryDataSQLHelper(context: Context) :
         return null
     }
 
+    fun readActiveChargingRecords(): List<BatteryStatsItem> = try {
+        val records = mutableListOf<BatteryStatsItem>()
+        readableDatabase.query(tableName, columns, null, null, null, null, "sampleId DESC")
+            .use { cursor ->
+                while (cursor.moveToNext()) {
+                    val item = cursor.toRecord()
+                    val next = records.lastOrNull()
+                    if (!item.isActiveChargingSample() || next != null &&
+                        (next.captureId != item.captureId || next.millisSince(item) !in 0L..(HISTORY_GAP_SECONDS * 1000))
+                    ) break
+                    records.add(item)
+                }
+            }
+        records.asReversed()
+    } catch (e: Exception) {
+        e.printStackTrace()
+        emptyList()
+    }
+
+    fun readRecentRecords(now: Long, windowSeconds: Long): List<BatteryStatsItem> = try {
+        readRecentRecords(readableDatabase, now, windowSeconds)
+    } catch (e: Exception) {
+        e.printStackTrace()
+        emptyList()
+    }
+
+    private fun readRecentRecords(database: SQLiteDatabase, now: Long, windowSeconds: Long): List<BatteryStatsItem> {
+        val legacyNow = legacyClock(now)
+        return database.query(
+            tableName,
+            columns,
+            "(elapsedRealtimeMs IS NULL AND timestamp BETWEEN ? AND ?) OR (elapsedRealtimeMs IS NOT NULL AND timestamp >= ?)",
+            arrayOf((legacyNow - windowSeconds).toString(), legacyNow.toString(), (now - windowSeconds).toString()),
+            null,
+            null,
+            "sampleId ASC"
+        ).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.toRecord()) }
+        }
+    }
+
     fun readHistorySnapshotInput(now: Long): HistoryDatabaseSnapshot {
         val database = readableDatabase
         return database.transaction(exclusive = false) {
             if (!tableExists(database, tableName)) {
                 return@transaction HistoryDatabaseSnapshot(emptyList(), emptySet())
             }
-            val cutoff = (now - HISTORY_WINDOW_SECONDS).toString()
-            val records = mutableListOf<BatteryStatsItem>()
-            database.query(
-                tableName,
-                columns,
-                "timestamp >= ? AND timestamp <= ?",
-                arrayOf(cutoff, now.toString()),
-                null,
-                null,
-                "timestamp ASC"
-            ).use { cursor ->
-                while (cursor.moveToNext()) records.add(cursor.toRecord())
-            }
+            val cutoff = now - HISTORY_WINDOW_SECONDS
+            val legacyCutoff = legacyClock(now) - HISTORY_WINDOW_SECONDS
+            val records = readRecentRecords(database, now, HISTORY_WINDOW_SECONDS)
             val deletedSessions = mutableSetOf<DeletedSessionKey>()
             if (tableExists(database, deletedTableName)) {
                 database.query(
                     deletedTableName,
                     deletedColumns,
                     "lastTimestamp >= ?",
-                    arrayOf(cutoff),
+                    arrayOf(minOf(cutoff, legacyCutoff).toString()),
                     null,
                     null,
                     null
@@ -271,5 +308,6 @@ data class HistoryDatabaseSnapshot(
 
 private fun Cursor.toRecord() = BatteryStatsItem(
     getLong(0), getString(1), getInt(2), getInt(3), getInt(4), getInt(5),
-    getInt(6), getInt(7), getInt(8), getLong(9), getInt(10)
+    getInt(6), getInt(7), getInt(8), getLong(9), getInt(10), getLong(11),
+    if (isNull(12)) null else getLong(12)
 )

@@ -1,19 +1,15 @@
 package cumulus.battery.stats.utils
 
 import android.os.Build
-import java.time.LocalDateTime
-import java.time.ZoneOffset
-import java.util.Calendar
 import java.util.TimeZone
 
-fun GetTimeStamp(): Long {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-        val calendar = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
-        return (calendar.timeInMillis / 1000)
-    }
-    val currentDateTime = LocalDateTime.now()
-    return currentDateTime.toInstant(ZoneOffset.UTC).epochSecond
-}
+fun GetTimeStamp(): Long = System.currentTimeMillis() / 1000
+
+internal fun legacyWallClockEncoding(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+
+internal fun legacyClock(utcSeconds: Long): Long =
+    if (legacyWallClockEncoding()) utcSeconds + TimeZone.getDefault().getOffset(utcSeconds * 1000) / 1000
+    else utcSeconds
 
 fun DurationToText(duration: Long): String {
     if (duration >= 60) {

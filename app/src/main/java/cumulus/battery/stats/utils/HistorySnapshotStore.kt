@@ -47,6 +47,7 @@ internal class HistorySnapshotStore(
     private var readPhase: ReadPhase = ReadPhase.Idle
     private var expiry: Job? = null
     private val tail = TreeMap<Long, HistorySample>()
+    private val modernTail = mutableListOf<HistorySample>()
     private val pendingDeletedKeys = mutableSetOf<DeletedSessionKey>()
     private var nextOverview: PreparedHistoryOverview? = null
 
@@ -75,7 +76,13 @@ internal class HistorySnapshotStore(
         val timestamp = item.timestamp
         val loaded = freshContent()?.loaded
         val loadedAt = loaded?.readAt ?: (readPhase as? ReadPhase.Reading)?.timestamp
-        if (item.powerEvent != 0 || (loadedAt != null && timestamp < loadedAt)) {
+        if (item.powerEvent != 0) {
+            invalidate()
+        } else if (item.elapsedRealtimeMs != null) {
+            if (loadedAt == null) return
+            val sample = HistorySample.from(item)
+            if (loaded == null || loaded.snapshot.canUseTail(sample)) modernTail.add(sample)
+        } else if (loadedAt != null && timestamp < loadedAt) {
             invalidate()
         } else if (loadedAt != null) {
             val latest = loaded?.snapshot?.chartTailEnd ?: (loadedAt + HISTORY_CHART_MAX_PADDING)
@@ -148,6 +155,10 @@ internal class HistorySnapshotStore(
     }
 
     private fun chartTail(session: Session, timestamp: Long): Collection<HistorySample> {
+        if (session.usesUtcTime) {
+            val snapshot = (states.value as State.Content).loaded.snapshot
+            return modernTail.filter { snapshot.isModernTailOf(it, session) }
+        }
         val first = maxOf(session.ref.lastTimestamp + 1, timestamp - HISTORY_WINDOW_SECONDS)
         val last = minOf(session.ref.lastTimestamp + session.chartPadding, timestamp)
         return if (first <= last) tail.subMap(first, true, last, true).values else emptyList()
@@ -162,6 +173,7 @@ internal class HistorySnapshotStore(
         expiry = null
         if (readPhase is ReadPhase.Reading) readPhase = ReadPhase.Queued
         tail.clear()
+        modernTail.clear()
         nextOverview = null
         val content = states.value as? State.Content
         mutableState.value = if (clearVisible || content == null) State.InitialLoading else
@@ -190,6 +202,7 @@ internal class HistorySnapshotStore(
                     synchronized(this@HistorySnapshotStore) {
                         readPhase = ReadPhase.Idle
                         tail.clear()
+                        modernTail.clear()
                     }
                     throw cancelled
                 } catch (_: Exception) {
@@ -200,16 +213,19 @@ internal class HistorySnapshotStore(
                         val currentTime = now()
                         if (data == null) {
                             tail.clear()
+                            modernTail.clear()
                             val visible = states.value as? State.Content
                             mutableState.value = visible?.copy(refresh = Refresh.RefreshFailed) ?: State.InitialFailure
                         } else if (currentTime in timestamp until data.snapshot.expiresAt) {
                             tail.tailMap(data.snapshot.chartTailEnd, false).clear()
+                            modernTail.retainAll(data.snapshot::canUseTail)
                             pendingDeletedKeys.clear()
                             mutableState.value = State.Content(Loaded(data, timestamp), Refresh.Fresh)
                             scheduleExpiry(data.snapshot.expiresAt)
                         } else {
                             readPhase = ReadPhase.Queued
                             tail.clear()
+                            modernTail.clear()
                             return@synchronized
                         }
                         readPhase = ReadPhase.Idle

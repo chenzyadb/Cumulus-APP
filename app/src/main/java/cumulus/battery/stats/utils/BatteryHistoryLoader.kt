@@ -50,10 +50,10 @@ internal object BatteryHistoryLoader {
         val appContext = context.applicationContext
         return store ?: HistorySnapshotStore(CoroutineScope(SupervisorJob() + Dispatchers.IO), ::GetTimeStamp) { now ->
             val input = historyTrace("History SQLite") {
-                BatteryDataSQLHelper(appContext).use { it.readHistorySnapshotInput(now) }
+                BatteryDataSQLHelper.get(appContext).readHistorySnapshotInput(now)
             }
             historyTrace("History sessions") {
-                HistoryData(HistorySnapshot.build(input.records, now, input.deletedSessions))
+                HistoryData(HistorySnapshot.build(input.records, now, input.deletedSessions, legacyClock(now)))
             }
         }.also { store = it }
     }
@@ -96,7 +96,7 @@ internal fun prepareHistoryAnalysis(
     val report = when (session.ref.kind) {
         SessionKind.CHARGING -> {
             val continuous = (1 until session.samples.size).all { index ->
-                session.samples[index].timestamp - session.samples[index - 1].timestamp <= HISTORY_GAP_SECONDS
+                session.samples[index].millisSince(session.samples[index - 1]) <= HISTORY_GAP_SECONDS * 1000
             }
             HistoryAnalysis.Charging(analyzer.analyzeCharging(), device, continuous)
         }

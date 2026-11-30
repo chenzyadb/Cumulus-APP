@@ -19,6 +19,7 @@ const val HISTORY_GAP_SECONDS = 120L
 const val BATTERY_PLUGGED_WIRELESS_MASK = 4
 private const val EXTENDED_MIN_DELTA_PERCENT = 5
 private const val EXTENDED_MIN_DISCHARGE_SECONDS = 2 * 3600L
+private const val POWER_BROADCAST_SETTLE_MS = 5000L
 
 enum class ChargeSource { UNKNOWN, WIRED, WIRELESS }
 
@@ -102,13 +103,23 @@ data class HistorySample(
     val powerConnected: Int = -1,
     val powerEvent: Int = 0,
     val captureId: Long = 0,
-    val pluggedType: Int = 0
+    val pluggedType: Int = 0,
+    val sampleId: Long = 0,
+    val elapsedRealtimeMs: Long? = null
 ) {
-    fun toRecord() = BatteryStatsItem(timestamp, packageName, status, percentage, power, temperature, networkType, powerConnected, powerEvent, captureId, pluggedType)
+    internal val chartTime: Long get() = elapsedRealtimeMs ?: timestamp
+
+    internal fun millisSince(previous: HistorySample): Long =
+        sampleIntervalMs(previous.timestamp, previous.captureId, previous.elapsedRealtimeMs,
+            timestamp, captureId, elapsedRealtimeMs)
+
+    fun toRecord() = BatteryStatsItem(timestamp, packageName, status, percentage, power, temperature,
+        networkType, powerConnected, powerEvent, captureId, pluggedType, sampleId, elapsedRealtimeMs)
     companion object {
         fun from(row: BatteryStatsItem) = HistorySample(row.timestamp, row.packageName,
             row.batteryStatus, row.batteryPercentage, row.batteryPower, row.batteryTemperature,
-            row.networkType, row.powerConnected, row.powerEvent, row.captureId, row.pluggedType)
+            row.networkType, row.powerConnected, row.powerEvent, row.captureId, row.pluggedType,
+            row.sampleId, row.elapsedRealtimeMs)
     }
 }
 
@@ -148,7 +159,8 @@ internal fun chargeSourceFromSamples(kind: SessionKind, samples: List<HistorySam
 }
 
 data class Session(val ref: SessionRef, val samples: List<HistorySample>, val endpoint: HistorySample) {
-    val duration: Long get() = ref.lastTimestamp - ref.firstTimestamp
+    val duration: Long get() = endpoint.millisSince(samples.first()) / 1000
+    val usesUtcTime: Boolean get() = endpoint.elapsedRealtimeMs != null
     internal val chartPadding: Long get() = (duration / 4).coerceIn(1L, HISTORY_CHART_MAX_PADDING)
 }
 
@@ -156,10 +168,10 @@ internal data class HistorySessionSummary(
     val ref: SessionRef,
     val firstPercentage: Int,
     val lastPercentage: Int,
-    val chargeSource: ChargeSource = ChargeSource.UNKNOWN
-) {
-    val duration: Long get() = ref.lastTimestamp - ref.firstTimestamp
-}
+    val chargeSource: ChargeSource = ChargeSource.UNKNOWN,
+    val duration: Long = ref.lastTimestamp - ref.firstTimestamp,
+    val usesUtcTime: Boolean = false
+)
 
 internal val HistorySessionSummary.isShortZeroChange: Boolean
     get() = firstPercentage == lastPercentage && duration < 10 * 60L
@@ -168,7 +180,9 @@ internal fun Session.summary() = HistorySessionSummary(
     ref,
     samples.first().percentage,
     endpoint.percentage,
-    chargeSourceFromSamples(ref.kind, samples)
+    chargeSourceFromSamples(ref.kind, samples),
+    duration,
+    usesUtcTime
 )
 
 internal class HistoryData(val snapshot: HistorySnapshot) {
@@ -188,11 +202,15 @@ internal data class HistoryListPresentation(
 internal fun historySessionGroups(
     sessions: List<HistorySessionSummary>,
     filter: HistoryFilterSpec,
+    utcDayLabel: ((Long) -> String)? = null,
     dayLabel: (Long) -> String
 ): HistoryListPresentation {
     val visible = visibleHistorySessions(sessions, filter)
     return HistoryListPresentation(
-        groups = visible.groupBy { dayLabel(it.ref.firstTimestamp) },
+        groups = visible.groupBy {
+            val label = if (it.usesUtcTime) utcDayLabel ?: dayLabel else dayLabel
+            label(it.ref.firstTimestamp)
+        },
         hiddenCount = sessions.size - visible.size
     )
 }
@@ -261,17 +279,35 @@ internal sealed interface HistorySelectionMode {
 }
 
 class HistorySnapshot private constructor(
-    val sessions: List<Session>, private val rows: List<HistorySample>, private val builtAt: Long
+    val sessions: List<Session>,
+    private val rows: List<HistorySample>,
+    private val builtAt: Long,
+    private val legacyNow: Long
 ) {
-    internal val expiresAt = sessions.firstOrNull()?.let { it.ref.firstTimestamp + HISTORY_WINDOW_SECONDS + 1 }
-        ?: Long.MAX_VALUE
-    internal val chartTailEnd = sessions.maxOfOrNull { it.ref.lastTimestamp + it.chartPadding } ?: Long.MIN_VALUE
-
-    fun resolve(ref: SessionRef): Session? {
-        val current = sessions.firstOrNull { it.ref.firstTimestamp == ref.firstTimestamp && it.ref.kind == ref.kind }
-            ?: return null
-        return current.takeIf { it.ref == ref }
+    internal val expiresAt = sessions.minOfOrNull {
+        minOf(it.endpoint.timestamp, it.samples.minOf { sample -> sample.timestamp }) + HISTORY_WINDOW_SECONDS + 1 +
+            if (it.usesUtcTime) 0L else builtAt - legacyNow
+    } ?: Long.MAX_VALUE
+    internal val chartTailEnd = sessions.filterNot { it.usesUtcTime }
+        .maxOfOrNull { it.ref.lastTimestamp + it.chartPadding } ?: Long.MIN_VALUE
+    internal val lastSampleId = rows.maxOfOrNull { it.sampleId } ?: 0L
+    private val legacyEnd = rows.indexOfFirst { it.elapsedRealtimeMs != null }.let {
+        if (it == -1) rows.size else it
     }
+    private val captureRanges = buildMap {
+        var start = legacyEnd
+        while (start < rows.size) {
+            val capture = rows[start].captureId
+            var end = start + 1
+            while (end < rows.size && rows[end].captureId == capture) end++
+            put(capture, start until end)
+            start = end
+        }
+    }
+    private val tailsByCapture = sessions.filter { it.usesUtcTime }.groupBy { it.endpoint.captureId }
+        .mapValues { (_, sessions) -> sessions.maxOf { it.endpoint.chartTime + it.chartPadding * 1000 } }
+
+    fun resolve(ref: SessionRef): Session? = sessions.firstOrNull { it.ref == ref }
 
     fun analysis(session: Session, now: Long = builtAt): BatteryStatsRecordAnalysis =
         analysisInput(session, now).analyzer()
@@ -284,18 +320,45 @@ class HistorySnapshot private constructor(
             BatteryStatsRecordAnalysis.forSession(session, healthRows.map(HistorySample::toRecord))
     }
 
-    internal fun analysisInput(session: Session, now: Long): AnalysisInput =
-        AnalysisInput(session, rowsBetween(now - HISTORY_WINDOW_SECONDS, session.ref.lastTimestamp))
+    internal fun analysisInput(session: Session, now: Long): AnalysisInput {
+        val legacyCutoff = now + legacyNow - builtAt - HISTORY_WINDOW_SECONDS
+        if (!session.usesUtcTime) {
+            return AnalysisInput(session, rowsIn(rowRange(legacyCutoff, session.ref.lastTimestamp, 0, legacyEnd)))
+        }
+        val end = captureRanges[session.endpoint.captureId]!!.first +
+            rowsIn(captureRanges.getValue(session.endpoint.captureId)).indexOf(session.endpoint)
+        val cutoff = now - HISTORY_WINDOW_SECONDS
+        val healthRows = rows.subList(0, end + 1).filter {
+            it.percentage in 0..100 && it.timestamp >= if (it.elapsedRealtimeMs == null) legacyCutoff else cutoff
+        }
+        return AnalysisInput(session, healthRows)
+    }
 
     internal data class ChartInput(val baseRows: IntRange, val tail: List<HistorySample>)
 
     internal fun chartRows(input: ChartInput): List<HistorySample> = rowsIn(input.baseRows)
 
+    internal fun canUseTail(sample: HistorySample): Boolean =
+        sample.sampleId > lastSampleId &&
+            sample.chartTime <= (tailsByCapture[sample.captureId] ?: Long.MIN_VALUE)
+
+    internal fun isModernTailOf(sample: HistorySample, session: Session): Boolean =
+        session.usesUtcTime && sample.captureId == session.endpoint.captureId &&
+            sample.sampleId > lastSampleId && sample.chartTime in
+            session.endpoint.chartTime..(session.endpoint.chartTime + session.chartPadding * 1000)
+
     internal fun chartBaseRows(session: Session, now: Long, tailStart: Long?): IntRange {
-        val first = maxOf(session.ref.firstTimestamp - session.chartPadding, now - HISTORY_WINDOW_SECONDS)
-        val last = minOf(session.ref.lastTimestamp + session.chartPadding, now,
+        if (session.usesUtcTime) {
+            val capture = captureRanges.getValue(session.endpoint.captureId)
+            val paddingMs = session.chartPadding * 1000
+            return rowRange(session.samples.first().chartTime - paddingMs, session.endpoint.chartTime + paddingMs,
+                capture.first, capture.last + 1)
+        }
+        val clock = now + legacyNow - builtAt
+        val first = maxOf(session.ref.firstTimestamp - session.chartPadding, clock - HISTORY_WINDOW_SECONDS)
+        val last = minOf(session.ref.lastTimestamp + session.chartPadding, clock,
             tailStart?.let { it - 1 } ?: Long.MAX_VALUE)
-        return rowRange(first, last)
+        return rowRange(first, last, 0, legacyEnd)
     }
 
     fun chart(session: Session, now: Long = builtAt, tail: List<HistorySample> = emptyList()): HistoryChart =
@@ -303,11 +366,13 @@ class HistorySnapshot private constructor(
 
     internal fun chart(session: Session, input: ChartInput, checkActive: () -> Unit = {}): HistoryChart {
         val nearby = chartRows(input)
-        val context = if (input.tail.isEmpty()) nearby else nearby + input.tail
+        val context = if (input.tail.isEmpty()) nearby else if (session.usesUtcTime) {
+            (nearby + input.tail).sortedBy { it.chartTime }
+        } else nearby + input.tail
         val selected = session.samples + session.endpoint.copy(
             networkType = session.samples.last().networkType)
-        val start = context.firstOrNull()?.timestamp ?: session.ref.firstTimestamp
-        val end = context.lastOrNull()?.timestamp ?: session.ref.lastTimestamp
+        val start = context.firstOrNull()?.chartTime ?: selected.first().chartTime
+        val end = context.lastOrNull()?.chartTime ?: selected.last().chartTime
         val contextRuns = chartRuns(context, splitNetwork = false).map {
             checkActive()
             simplify(it)
@@ -325,57 +390,95 @@ class HistorySnapshot private constructor(
             contextRuns = contextRuns,
             selected = selected,
             selectedRuns = selectedRuns,
-            splitNetwork = splitNetwork
+            splitNetwork = splitNetwork,
+            clockSamples = if (session.usesUtcTime) context.ifEmpty { selected } else emptyList()
         )
     }
-
-    private fun rowsBetween(first: Long, last: Long): List<HistorySample> = rowsIn(rowRange(first, last))
 
     private fun rowsIn(range: IntRange): List<HistorySample> =
         if (range.isEmpty()) emptyList() else rows.subList(range.first, range.last + 1)
 
-    private fun rowRange(first: Long, last: Long): IntRange {
+    private fun rowRange(first: Long, last: Long, from: Int, to: Int): IntRange {
         if (first > last) return IntRange.EMPTY
-        val start = rows.binarySearchBy(first) { it.timestamp }.let { if (it >= 0) it else -it - 1 }
-        val end = rows.binarySearchBy(last) { it.timestamp }.let { if (it >= 0) it + 1 else -it - 1 }
-        return start until end
+        return lowerBound(first, from, to) until lowerBound(last + 1, from, to)
+    }
+
+    private fun lowerBound(time: Long, from: Int, to: Int): Int {
+        var lo = from
+        var hi = to
+        while (lo < hi) {
+            val middle = (lo + hi) ushr 1
+            if (rows[middle].chartTime < time) lo = middle + 1 else hi = middle
+        }
+        return lo
     }
 
     companion object {
         fun build(
             records: List<BatteryStatsItem>,
             now: Long,
-            deletedSessions: Set<DeletedSessionKey> = emptySet()
+            deletedSessions: Set<DeletedSessionKey> = emptySet(),
+            legacyNow: Long = now
         ): HistorySnapshot {
-            val rows = records.asSequence().filter { it.timestamp in (now - HISTORY_WINDOW_SECONDS)..now }
-                .sortedBy { it.timestamp }.map { HistorySample.from(it) }.toList()
+            val (legacy, modern) = records.partition { it.elapsedRealtimeMs == null }
+            val rows = buildList {
+                legacy.asSequence().filter { it.timestamp in (legacyNow - HISTORY_WINDOW_SECONDS)..legacyNow }
+                    .sortedBy { it.timestamp }.map(HistorySample::from).forEach(::add)
+                modern.asSequence().filter { it.timestamp >= now - HISTORY_WINDOW_SECONDS }
+                    .sortedBy { it.sampleId }.groupBy { it.captureId }.values.forEach { capture ->
+                        capture.sortedWith(compareBy<BatteryStatsItem> { it.elapsedRealtimeMs }.thenBy { it.sampleId })
+                            .mapTo(this, HistorySample::from)
+                    }
+            }
             val sessions = mutableListOf<Session>()
             var candidate = mutableListOf<HistorySample>()
-            var connected: Int? = null
-            var captureId: Long? = null
+            var mismatch: HistorySample? = null
+            var stateConfirmed = false
             for (row in rows) {
-                if (captureId != row.captureId) {
+                val first = candidate.firstOrNull()
+                if (first != null && (first.captureId != row.captureId ||
+                    (first.elapsedRealtimeMs == null) != (row.elapsedRealtimeMs == null))
+                ) {
                     candidate.clear()
-                    connected = null
-                    captureId = row.captureId
+                    mismatch = null
+                    stateConfirmed = false
                 }
+                val opening = candidate.firstOrNull()
+                val connected = opening?.powerConnected
                 val eventState = when (row.powerEvent) { 1 -> 1; 2 -> 0; else -> null }
-                if (eventState != null && row.powerConnected == eventState) {
-                    if (connected != null && connected != eventState && candidate.isNotEmpty()) {
+                val usableLevel = row.elapsedRealtimeMs == null || row.percentage in 0..100
+                val pending = mismatch
+                if (eventState != null && row.powerConnected == eventState && usableLevel) {
+                    if (opening != null && connected != eventState &&
+                        (pending == null || row.millisSince(pending) in 0L..POWER_BROADCAST_SETTLE_MS)
+                    ) {
                         val samples = candidate.toList()
                         val sessionKind = if (connected == 1) SessionKind.CHARGING else SessionKind.DISCHARGING
-                        sessions.add(Session(SessionRef(sessionKind, samples.first().timestamp, row.timestamp,
-                            samples.size, digest(samples), digest(listOf(samples.first())), digest(listOf(row)),
+                        sessions.add(Session(SessionRef(sessionKind, opening.timestamp, row.timestamp,
+                            samples.size, digest(samples), digest(listOf(opening)), digest(listOf(row)),
                             SessionBoundary.STATE_CHANGE, SessionBoundary.STATE_CHANGE), samples, row))
                     }
-                    if (connected != eventState || candidate.isEmpty()) candidate = mutableListOf(row)
-                    else candidate.add(row)
-                    connected = eventState
-                } else if (row.powerConnected !in 0..1 || row.powerConnected != connected) {
+                    if (connected != eventState || pending != null) {
+                        candidate = mutableListOf(row)
+                        stateConfirmed = false
+                    } else candidate.add(row)
+                    mismatch = null
+                } else if (opening == null || !usableLevel || row.powerConnected !in 0..1 || eventState != null) {
                     candidate.clear()
-                    connected = null
-                } else if (candidate.isNotEmpty()) {
-                    candidate.add(row)
+                    mismatch = null
+                } else if (row.powerConnected == connected) {
+                    if (pending == null || !stateConfirmed && row.millisSince(opening) in 0L..POWER_BROADCAST_SETTLE_MS) {
+                        candidate.add(row)
+                        stateConfirmed = true
+                    } else {
+                        candidate.clear()
+                    }
+                    mismatch = null
+                } else if (row.elapsedRealtimeMs == null) {
+                    candidate.clear()
+                } else if (pending == null) {
+                    // Only a prompt, matching power broadcast can close this candidate.
+                    mismatch = row
                 }
             }
             val visibleSessions = if (deletedSessions.isEmpty()) {
@@ -383,7 +486,7 @@ class HistorySnapshot private constructor(
             } else {
                 sessions.filterNot { it.ref.toDeletedKey() in deletedSessions }
             }
-            return HistorySnapshot(visibleSessions, rows, now)
+            return HistorySnapshot(visibleSessions, rows, now, legacyNow)
         }
     }
 }
@@ -401,6 +504,11 @@ private fun digest(rows: List<HistorySample>): String {
         out.writeInt(it.status); out.writeInt(it.percentage); out.writeInt(it.power); out.writeInt(it.temperature)
         out.writeInt(it.networkType); out.writeInt(it.powerConnected); out.writeInt(it.powerEvent); out.writeLong(it.captureId)
         out.writeInt(it.pluggedType)
+        val elapsed = it.elapsedRealtimeMs
+        if (elapsed != null) {
+            out.writeLong(it.sampleId)
+            out.writeLong(elapsed)
+        }
     } }
     return digest.digest().joinToString("") { "%02x".format(it) }
 }

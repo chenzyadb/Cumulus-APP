@@ -91,8 +91,10 @@ class HistoryActivity : ComponentActivity() {
             val zone = remember(zoneId) { TimeZone.getTimeZone(zoneId) }
             val display = remember(sessions, filterSpec, clock, zoneId) {
                 if (sessions == null) return@remember null
-                val grouped = historySessionGroups(sessions, filterSpec) {
-                    historyDayHeading(it, clock, wallClockEncoding, zone)
+                val grouped = historySessionGroups(sessions, filterSpec, utcDayLabel = {
+                    historyDayHeading(it, clock, false, zone)
+                }) {
+                    historyDayHeading(it, legacyClock(clock), wallClockEncoding, zone)
                 }
                 val sections = grouped.groups.map { (day, entries) ->
                     val rows = entries.map { session ->
@@ -107,7 +109,7 @@ class HistoryActivity : ComponentActivity() {
                             timeRange = historySessionTimeRange(
                                 session.ref.firstTimestamp,
                                 session.ref.lastTimestamp,
-                                wallClockEncoding,
+                                wallClockEncoding && !session.usesUtcTime,
                                 zone
                             ),
                             durationText = DurationToText(session.duration),
@@ -266,8 +268,7 @@ class HistoryActivity : ComponentActivity() {
     private fun refreshDisplayDate() {
         val zone = TimeZone.getDefault()
         val now = GetTimeStamp()
-        val wallClockEncoding = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-        if (displayZoneId == zone.id && isSameHistoryDay(displayClock, now, wallClockEncoding, zone)) return
+        if (displayZoneId == zone.id && isSameHistoryDay(displayClock, now, false, zone)) return
         displayZoneId = zone.id
         displayClock = now
     }

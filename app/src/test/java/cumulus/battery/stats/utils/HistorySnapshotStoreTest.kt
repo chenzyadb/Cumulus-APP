@@ -26,6 +26,28 @@ class HistorySnapshotStoreTest {
     private val records = listOf(row(100, event = 2), row(160), row(220, event = 1))
 
     @Test
+    fun currentCaptureTailKeepsSameSecondSamplesAfterClockRollback() = runBlocking {
+        val now = AtomicLong(222)
+        val captured = records.mapIndexed { index, item ->
+            item.copy(sampleId = index.toLong() + 1, elapsedRealtimeMs = item.timestamp * 1000)
+        }
+        withStore(now, { time -> HistorySnapshot.build(captured, time) }) { store ->
+            store.warm()
+            val original = ready(store)
+            val session = original.snapshot.sessions.single()
+            val first = row(200).copy(sampleId = 4, elapsedRealtimeMs = 220100, batteryPercentage = 49)
+            val second = row(200).copy(sampleId = 5, elapsedRealtimeMs = 220400, batteryPercentage = 48)
+            store.committed(first)
+            store.committed(second)
+            val input = checkNotNull(store.chartInput(original, session))
+            assertEquals(listOf(4L, 5L), input.tail.map { it.sampleId })
+            val chart = original.snapshot.chart(session, input)
+            assertEquals(220400L, chart.end)
+            assertEquals(200L, chart.wallTimeAt(chart.end))
+        }
+    }
+
+    @Test
     fun readersShareSnapshotAndOrdinaryTailSurvivesPastChartPadding() = runBlocking {
         val time = AtomicLong(220)
         val reads = AtomicInteger()

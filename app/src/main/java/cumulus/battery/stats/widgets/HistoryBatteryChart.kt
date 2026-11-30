@@ -74,13 +74,15 @@ internal fun HistoryBatteryChart(
                         }
                     }
                 } else {
-                    val sameDay = historyLabel(chart.start, "MMdd") == historyLabel(chart.end, "MMdd")
+                    fun label(position: Long, pattern: String) =
+                        historyLabel(chart.wallTimeAt(position), pattern, chart.usesUtcTime)
+                    val sameDay = label(chart.start, "yyyyMMdd") == label(chart.end, "yyyyMMdd")
                     val tickPattern = when {
-                        chart.end - chart.start < 120 -> "HH:mm:ss"
+                        chart.durationSeconds < 120 -> "HH:mm:ss"
                         sameDay -> "HH:mm"
                         else -> "M/d HH:mm"
                     }
-                    val ticks = historyTickTimes(chart.start, chart.end)
+                    val ticks = chart.tickTimes().map { it to label(it, tickPattern) }
                     Spacer(plot
                         .semantics { contentDescription = "电量曲线，纵轴0至100%" }
                         .drawWithCache {
@@ -88,7 +90,7 @@ internal fun HistoryBatteryChart(
                             val right = size.width - ChartRightPadding.toPx()
                             val top = 8.dp.toPx()
                             val bottom = size.height - 30.dp.toPx()
-                            fun point(sample: HistorySample) = Offset(left + chart.x(sample.timestamp) * (right - left),
+                            fun point(sample: HistorySample) = Offset(left + chart.x(sample.chartTime) * (right - left),
                                 bottom - sample.percentage.coerceIn(0, 100) / 100f * (bottom - top))
                             val contexts = visual.contextRuns.filter { it.size > 1 }.map { smoothChartPath(it.map(::point)) }
                             val selected = visual.selectedSegments.map { segment ->
@@ -127,9 +129,9 @@ internal fun HistoryBatteryChart(
                                     drawCircle(networkColor(marker.network), 3.3.dp.toPx(), p,
                                         style = Stroke(1.8.dp.toPx()))
                                 }
-                                ticks.forEachIndexed { index, timestamp ->
+                                ticks.forEachIndexed { index, (position, timestamp) ->
                                     paint.textAlign = when { ticks.size == 1 -> Paint.Align.CENTER; index == 0 -> Paint.Align.LEFT; index == ticks.lastIndex -> Paint.Align.RIGHT; else -> Paint.Align.CENTER }
-                                    drawContext.canvas.nativeCanvas.drawText(historyLabel(timestamp, tickPattern), left + (right - left) * chart.x(timestamp),
+                                    drawContext.canvas.nativeCanvas.drawText(timestamp, left + (right - left) * chart.x(position),
                                         size.height - 5.dp.toPx(), paint)
                                 }
                             }

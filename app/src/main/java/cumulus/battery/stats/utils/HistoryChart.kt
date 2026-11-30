@@ -36,7 +36,8 @@ class HistoryChart(
     val contextRuns: List<List<HistorySample>>,
     selected: List<HistorySample>,
     selectedRuns: List<List<HistorySample>>? = null,
-    val splitNetwork: Boolean = true
+    val splitNetwork: Boolean = true,
+    private val clockSamples: List<HistorySample> = emptyList()
 ) {
     private val selectedFirst = selected.firstOrNull()
     private val selectedLast = selected.lastOrNull()
@@ -50,6 +51,26 @@ class HistoryChart(
 
     fun x(timestamp: Long): Float = if (start == end) 0.5f
         else ((timestamp - start).toDouble() / (end - start)).toFloat()
+
+    val usesUtcTime: Boolean get() = clockSamples.isNotEmpty()
+    val durationSeconds: Long get() = (end - start) / if (usesUtcTime) 1000 else 1
+
+    fun tickTimes(): List<Long> =
+        historyTickTimes(start, end).map { position ->
+            clockSampleAt(position)?.chartTime ?: position
+        }.distinct()
+
+    fun wallTimeAt(position: Long): Long = clockSampleAt(position)?.timestamp ?: position
+
+    private fun clockSampleAt(position: Long): HistorySample? {
+        if (clockSamples.isEmpty()) return null
+        val index = clockSamples.binarySearchBy(position) { it.chartTime }
+        if (index >= 0) return clockSamples[index]
+        val right = -index - 1
+        val before = clockSamples.getOrNull(right - 1) ?: return clockSamples[right]
+        val after = clockSamples.getOrNull(right) ?: return before
+        return if (position - before.chartTime <= after.chartTime - position) before else after
+    }
 
     fun layout(
         plotWidthDp: Float,
@@ -79,17 +100,13 @@ class HistoryChart(
         segments: List<ChartSegment>,
         isolated: List<ChartMarker>
     ): HistoryVisualChart {
-        val endpoints = listOfNotNull(selectedFirst?.timestamp, selectedLast?.timestamp)
-            .distinct()
-            .mapNotNull { timestamp ->
-                segments.firstNotNullOfOrNull { segment ->
-                    when (timestamp) {
-                        segment.samples.first().timestamp -> ChartMarker(segment.network, segment.samples.first())
-                        segment.samples.last().timestamp -> ChartMarker(segment.network, segment.samples.last())
-                        else -> null
-                    }
-                }
+        val endpoints = listOfNotNull(selectedFirst, selectedLast).distinct().mapNotNull { endpoint ->
+            segments.firstNotNullOfOrNull { segment ->
+                val sample = listOf(segment.samples.first(), segment.samples.last())
+                    .firstOrNull { it.sameCaptureSample(endpoint) }
+                sample?.let { ChartMarker(segment.network, it) }
             }
+        }
         val networks = HistoryNetwork.entries.filter { network ->
             segments.any { it.network == network } || isolated.any { it.network == network }
         }
@@ -103,7 +120,7 @@ private fun addSegmentOrMarker(
     segments: MutableList<ChartSegment>,
     isolated: MutableList<ChartMarker>
 ) {
-    if (points.first().timestamp < points.last().timestamp) {
+    if (points.first().chartTime < points.last().chartTime) {
         segments.add(ChartSegment(network, points))
     } else {
         isolated.add(ChartMarker(network, points.last()))
@@ -133,7 +150,7 @@ private fun groupIntoChains(
         val prevLast = chains.last().last().last()
         val nextFirst = next.first()
         val sameChain = prevLast.captureId == nextFirst.captureId &&
-            (prevLast.timestamp == nextFirst.timestamp || widthFor(prevLast.timestamp, nextFirst.timestamp) < bridgeLimitDp)
+            (prevLast.chartTime == nextFirst.chartTime || widthFor(prevLast.chartTime, nextFirst.chartTime) < bridgeLimitDp)
         if (sameChain) {
             chains.last().add(next)
         } else {
@@ -195,8 +212,8 @@ private class ChainSmoother(
         for (runIndex in chain.indices) {
             val run = chain[runIndex]
             val network = HistoryNetwork.fromCode(run.first().networkType)
-            val runFirstTs = run.first().timestamp
-            val runLastTs = run.last().timestamp
+            val runFirstTs = run.first().chartTime
+            val runLastTs = run.last().chartTime
             val last = result.lastOrNull()
             if (last != null && last.network == network) {
                 last.endRun = runIndex + 1
@@ -283,18 +300,18 @@ private fun flattenRuns(
     runs: List<List<HistorySample>>,
     bridgeTo: HistorySample? = null
 ): List<HistorySample> {
-    if (runs.size == 1 && (bridgeTo == null || runs[0].last().timestamp >= bridgeTo.timestamp)) {
+    if (runs.size == 1 && (bridgeTo == null || runs[0].last().sameCaptureSample(bridgeTo))) {
         return runs[0]
     }
     return buildList {
         for (run in runs) {
             if (run.isEmpty()) continue
-            val startIndex = if (isNotEmpty() && last().timestamp == run.first().timestamp) 1 else 0
+            val startIndex = if (isNotEmpty() && last().sameCaptureSample(run.first())) 1 else 0
             for (index in startIndex until run.size) {
                 add(run[index])
             }
         }
-        if (bridgeTo != null && (isEmpty() || last().timestamp < bridgeTo.timestamp)) {
+        if (bridgeTo != null && (isEmpty() || !last().sameCaptureSample(bridgeTo))) {
             add(bridgeTo)
         }
     }
@@ -304,9 +321,9 @@ fun chartRuns(rows: List<HistorySample>, splitNetwork: Boolean = true): List<Lis
     val runs = mutableListOf<MutableList<HistorySample>>()
     var previous: HistorySample? = null
     for (row in rows) {
-        if (row.powerConnected !in 0..1) { previous = null; continue }
+        if (row.powerConnected !in 0..1 || row.percentage !in 0..100) { previous = null; continue }
         val last = previous
-        if (last == null || row.captureId != last.captureId || row.timestamp - last.timestamp > HISTORY_GAP_SECONDS) {
+        if (last == null || row.captureId != last.captureId || row.millisSince(last) > HISTORY_GAP_SECONDS * 1000) {
             runs.add(mutableListOf(row))
         } else if (splitNetwork && HistoryNetwork.fromCode(row.networkType) != HistoryNetwork.fromCode(last.networkType)) {
             runs.last().add(row)
@@ -329,8 +346,8 @@ private fun collapseLevelPlateaus(samples: List<HistorySample>): List<HistorySam
             while (end < samples.lastIndex - 1 && samples[end + 1].percentage == samples[start].percentage) end++
             if (samples[start].percentage != last().percentage &&
                 (end < samples.lastIndex - 1 || samples[start].percentage != samples.last().percentage)) {
-                val midpoint = samples[start].timestamp + (samples[end].timestamp - samples[start].timestamp) / 2
-                add(samples.subList(start, end + 1).minBy { kotlin.math.abs(it.timestamp - midpoint) })
+                val midpoint = samples[start].chartTime + (samples[end].chartTime - samples[start].chartTime) / 2
+                add(samples.subList(start, end + 1).minBy { kotlin.math.abs(it.chartTime - midpoint) })
             }
             start = end + 1
         }
@@ -347,7 +364,7 @@ internal fun simplify(samples: List<HistorySample>): List<HistorySample> {
         for (start in 1 until rows.lastIndex step step) {
             val bucket = rows.subList(start, (start + step).coerceAtMost(rows.lastIndex))
             addAll(listOf(bucket.minBy { it.percentage }, bucket.maxBy { it.percentage })
-                .distinctBy { it.timestamp }.sortedBy { it.timestamp })
+                .distinct().sortedBy { it.chartTime })
         }
         add(rows.last())
     }
@@ -356,3 +373,6 @@ internal fun simplify(samples: List<HistorySample>): List<HistorySample> {
 fun historyTickTimes(start: Long, end: Long): List<Long> =
     if (start == end) listOf(start) else if (end - start < 2) listOf(start, end)
     else listOf(start, start + (end - start) / 2, end)
+
+private fun HistorySample.sameCaptureSample(other: HistorySample): Boolean =
+    if (sampleId != 0L && other.sampleId != 0L) sampleId == other.sampleId else chartTime == other.chartTime

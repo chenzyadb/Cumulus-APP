@@ -90,7 +90,7 @@ class HistoryDetailActivity : ComponentActivity() {
                         item {
                             HistoryCard {
                                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    HistoryDateRange(selectedRef.firstTimestamp, selectedRef.lastTimestamp)
+                                    HistoryDateRange(selectedRef.firstTimestamp, selectedRef.lastTimestamp, summary.usesUtcTime)
                                     HistoryDetailHeader(
                                         headline = historySessionHeadline(
                                             selectedRef.kind, summary.firstPercentage, summary.lastPercentage
@@ -115,7 +115,7 @@ class HistoryDetailActivity : ComponentActivity() {
                         when (val statistics = current.statistics) {
                             Section.Pending -> if (showStatsLoading) item { HistoryMessage("正在读取统计…") }
                             Section.Failed -> if (!readFailed) item { HistoryMessage("统计读取失败", "重试", ::retry) }
-                            is Section.Ready -> statisticsItems(selectedRef, statistics.value.report)
+                            is Section.Ready -> statisticsItems(summary, statistics.value.report)
                         }
                     }
                 }
@@ -123,7 +123,8 @@ class HistoryDetailActivity : ComponentActivity() {
         }
     }
 
-    private fun LazyListScope.statisticsItems(session: SessionRef, report: HistoryAnalysis) {
+    private fun LazyListScope.statisticsItems(summary: HistorySessionSummary, report: HistoryAnalysis) {
+        val session = summary.ref
         when (report) {
             is HistoryAnalysis.Charging -> {
                 if (session.sampleCount > 10) {
@@ -131,7 +132,8 @@ class HistoryDetailActivity : ComponentActivity() {
                     if (report.continuous) item { ChargingPowerTemperatureChart(report.report.chargingStats) }
                 } else item { HistoryMessage("暂无统计数据") }
                 item {
-                    BatteryHealthBar(report.report.batteryHealth, report.device, historyLabel(session.lastTimestamp))
+                    BatteryHealthBar(report.report.batteryHealth, report.device,
+                        historyLabel(session.lastTimestamp, usesUtcTime = summary.usesUtcTime))
                 }
             }
             is HistoryAnalysis.Discharging -> {
@@ -202,7 +204,7 @@ class HistoryDetailActivity : ComponentActivity() {
             prior?.chart as? Section.Ready ?: Section.Pending
         val statistics = prior?.statistics as? Section.Ready ?: Section.Pending
         detail = Detail.Content(
-            summary = HistorySessionSummary(session.ref, session.samples.first().percentage, session.endpoint.percentage),
+            summary = session.summary(),
             chart = chart,
             statistics = statistics
         )

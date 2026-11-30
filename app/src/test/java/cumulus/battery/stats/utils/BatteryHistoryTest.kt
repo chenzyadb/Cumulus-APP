@@ -12,6 +12,83 @@ class BatteryHistoryTest {
         BatteryStatsItem(t, "app", status, percentage, power, 30, network, connected, event, capture, pluggedType)
     private fun snapshot(vararg rows: BatteryStatsItem, now: Long = 1000) = HistorySnapshot.build(rows.toList(), now)
     private fun complete() = listOf(row(100, event = 2), row(102, percentage = 49), row(104, 1, 1))
+    private fun BatteryStatsItem.recorded(id: Long, elapsedMs: Long) =
+        copy(sampleId = id, elapsedRealtimeMs = elapsedMs)
+
+    @Test fun wallClockRollbackKeepsBoundaryOrderDurationAndActualChartDates() {
+        val open = row(6600, 1, 1, percentage = 32).recorded(1, 1000)
+        val middle = row(4800, 1, percentage = 36).recorded(2, 901000)
+        val close = row(4801, 0, 2, percentage = 38).recorded(3, 1801000)
+        val data = snapshot(close, open, middle, now = 4805)
+        val session = data.sessions.single()
+        assertEquals(6600L, session.ref.firstTimestamp)
+        assertEquals(4801L, session.ref.lastTimestamp)
+        assertEquals(1800L, session.duration)
+        val chart = data.chart(session)
+        assertEquals(1800L, chart.durationSeconds)
+        assertEquals(listOf(6600L, 4800L, 4801L), chart.tickTimes().map(chart::wallTimeAt))
+        assertEquals(0.5f, chart.x(901000), 0.001f)
+    }
+
+    @Test fun sameSecondBoundariesHaveSeparateIdentitiesAndTombstones() {
+        val rows = (0L..4L).map { i ->
+            val connected = if (i % 2L == 0L) 1 else 0
+            row(100, connected, if (connected == 1) 1 else 2).recorded(i + 1, 3000 + i * 100)
+        }
+        val snapshot = HistorySnapshot.build(rows, 101)
+        assertEquals(4, snapshot.sessions.size)
+        val charging = snapshot.sessions.filter { it.ref.kind == SessionKind.CHARGING }
+        assertNotEquals(charging.first().ref, charging.last().ref)
+        for (session in charging) {
+            assertEquals(session, snapshot.resolve(session.ref))
+            assertEquals(1, snapshot.chart(session).baseLayout.selectedSegments.size)
+        }
+        val hidden = charging.first().ref
+        val filtered = HistorySnapshot.build(rows, 101, setOf(hidden.toDeletedKey()))
+        assertNull(filtered.resolve(hidden))
+        assertEquals(charging.last(), filtered.resolve(charging.last().ref))
+    }
+
+    @Test fun nearbyStickySamplesOnEitherSideDoNotEraseConfirmedBoundaries() {
+        val data = snapshot(
+            row(100, 1, 1).recorded(1, 1000),
+            row(102, 0).recorded(2, 3000),
+            row(104, 1).recorded(3, 5000),
+            row(159, 0).recorded(4, 60000),
+            row(160, 0, 2).recorded(5, 61000)
+        )
+        val session = data.sessions.single()
+        assertEquals(listOf(1L, 3L), session.samples.map { it.sampleId })
+        assertEquals(5L, session.endpoint.sampleId)
+    }
+
+    @Test fun ambiguousReversalAndNewCaptureStillCannotFabricateSessions() {
+        val open = row(100, 1, 1).recorded(1, 1000)
+        val established = row(103, 1).recorded(2, 4000)
+        val reversal = row(110, 0).recorded(3, 11000)
+        val close = row(160, 0, 2).recorded(5, 61000)
+        assertTrue(snapshot(open, established, reversal, close).sessions.isEmpty())
+        val resumed = row(112, 1).recorded(4, 13000)
+        assertTrue(snapshot(open, established, reversal, resumed, close).sessions.isEmpty())
+        assertTrue(snapshot(open, established, close.copy(captureId = 2)).sessions.isEmpty())
+        assertTrue(snapshot(open, established, close.copy(batteryPercentage = -1)).sessions.isEmpty())
+    }
+
+    @Test fun migratedRowsPreserveLegacyRefsAndDeletionKeysAlongsideUtcRows() {
+        val legacy = complete()
+        val legacySnapshot = HistorySnapshot.build(legacy, 1000)
+        val legacyRef = legacySnapshot.sessions.single().ref
+        val migrated = legacy.mapIndexed { i, item -> item.copy(sampleId = i.toLong() + 1) }
+        val current = listOf(
+            row(99, 1, 1, capture = 2).recorded(4, 3000),
+            row(101, 0, 2, capture = 2).recorded(5, 5000)
+        )
+        val snapshot = HistorySnapshot.build(migrated + current, 102, legacyNow = 1000)
+        assertEquals(2, snapshot.sessions.size)
+        assertFalse(snapshot.resolve(legacyRef)!!.usesUtcTime)
+        val deleted = HistorySnapshot.build(migrated + current, 102, setOf(legacyRef.toDeletedKey()), legacyNow = 1000)
+        assertEquals(true, deleted.sessions.single().usesUtcTime)
+    }
 
     @Test fun currentCandidateNeverAppears() {
         assertTrue(snapshot(row(100, event = 2), row(102)).sessions.isEmpty())

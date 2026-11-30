@@ -15,32 +15,26 @@ object BatteryStatsRecorder {
     @Volatile private var sqlHelper: BatteryDataSQLHelper? = null
     @Volatile private var history: HistorySnapshotStore? = null
     private val writer = Executors.newSingleThreadExecutor()
-    @Volatile private var captureId = 0L
 
     @Synchronized
     fun init(context: Context) {
         if (sqlHelper == null) {
             history = BatteryHistoryLoader.get(context)
-            sqlHelper = BatteryDataSQLHelper(context.applicationContext)
+            sqlHelper = BatteryDataSQLHelper.get(context)
         }
     }
 
-    fun startCapture() { captureId = System.currentTimeMillis() }
-
-    fun addItem(packageName: String, batteryStatus: Int, batteryPercentage: Int,
-        batteryPower: Int, batteryTemperature: Int, networkType: Int = 0,
-        powerConnected: Int = -1, powerEvent: Int = 0, timestamp: Long = GetTimeStamp(),
-        pluggedType: Int = 0) {
-        val item = BatteryStatsItem(timestamp, packageName, batteryStatus, batteryPercentage,
-            batteryPower, batteryTemperature, networkType, powerConnected, powerEvent, captureId,
-            pluggedType)
+    fun addItem(item: BatteryStatsItem) {
         writer.execute {
-            if (sqlHelper?.insert(item) == true) history?.committed(item)
+            sqlHelper?.insert(item)?.let { history?.committed(it) }
         }
     }
 
     fun getRecords(): MutableList<BatteryStatsItem> = sqlHelper?.readAll() ?: mutableListOf()
     fun getLatestRecord(): BatteryStatsItem? = sqlHelper?.readLatest()
+    fun getActiveChargingRecords(): List<BatteryStatsItem> = sqlHelper?.readActiveChargingRecords().orEmpty()
+    fun getRecentRecords(windowSeconds: Long): List<BatteryStatsItem> =
+        sqlHelper?.readRecentRecords(GetTimeStamp(), windowSeconds).orEmpty()
     fun optimize() { writer.execute { sqlHelper?.optimize() } }
     fun deleteHistoryData(context: Context, onComplete: (Boolean) -> Unit) {
         mutateHistory(context, clearVisible = true, onComplete = onComplete) { it.deleteAll() }

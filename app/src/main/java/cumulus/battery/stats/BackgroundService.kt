@@ -16,23 +16,31 @@ import android.hardware.display.DisplayManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import cumulus.battery.stats.objects.BatteryStatsProvider
 import cumulus.battery.stats.objects.BatteryStatsRecorder
+import cumulus.battery.stats.utils.BatteryStatsItem
 import cumulus.battery.stats.utils.GetTimeStamp
 import cumulus.battery.stats.utils.HistoryNetwork
-import java.util.Timer
-import java.util.TimerTask
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 @SuppressLint("AccessibilityPolicy")
 class BackgroundService : AccessibilityService() {
     companion object {
         private const val RECORD_INTERVAL_SCREEN_ON_MS = 2000L
         private const val RECORD_INTERVAL_SCREEN_OFF_MS = 10000L
-        private const val RECORD_INTERVAL_SCREEN_OFF_SECONDS = RECORD_INTERVAL_SCREEN_OFF_MS / 1000L
-        private const val SCREEN_STATE_SETTLE_SECONDS = 10L
+        private const val SCREEN_STATE_SETTLE_MS = 10000L
+        private val sampler = ScheduledThreadPoolExecutor(1) { task ->
+            Thread(task, "BatteryStatsSampler")
+        }.apply {
+            removeOnCancelPolicy = true
+        }
         private const val USAGE_EVENTS_LOOKBACK_MS = 5 * 60 * 1000L
 
         @Volatile
@@ -43,29 +51,43 @@ class BackgroundService : AccessibilityService() {
         }
     }
 
-    private var timer: Timer? = null
-    @Volatile
-    private var timerIdle = false
-    @Volatile
-    private var lastScreenOn: Boolean? = null
-    @Volatile
-    private var lastScreenStateChangedTimestamp = 0L
-    @Volatile
-    private var lastScreenOffRecordTimestamp = 0L
-    @Volatile
-    private var lastForegroundPkgName: String? = null
-    @Volatile
-    private var lastOnlineNetwork: HistoryNetwork? = null
+    private class Capture(val id: Long = Random.nextLong(1, Long.MAX_VALUE)) {
+        var lastScreenOn: Boolean? = null
+        var lastScreenChangeMs = 0L
+        var lastIdleSampleMs: Long? = null
+        var lastOnlineNetwork: HistoryNetwork? = null
 
+        @Volatile
+        var foregroundPackage: String? = null
+    }
+
+    private data class ObservationTime(
+        val utcSeconds: Long = GetTimeStamp(),
+        val elapsedMs: Long = SystemClock.elapsedRealtime()
+    )
+
+    @Volatile
+    private var activeCapture: Capture? = null
+    private var periodic: ScheduledFuture<*>? = null
     private var receiverRegistered = false
+    private var lastBatteryBroadcast: Intent? = null
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val event = when (intent?.action) {
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    lastBatteryBroadcast = intent
+                    return
+                }
                 Intent.ACTION_POWER_CONNECTED -> 1
                 Intent.ACTION_POWER_DISCONNECTED -> 2
                 else -> return
             }
-            addRecordItem(event)
+            val capture = activeCapture ?: return
+            val time = ObservationTime()
+            val telemetry = lastBatteryBroadcast
+            sampler.execute {
+                if (activeCapture === capture) addRecordItem(capture, time, event, telemetry)
+            }
         }
     }
 
@@ -79,95 +101,81 @@ class BackgroundService : AccessibilityService() {
 
         BatteryStatsProvider.init(applicationContext)
         BatteryStatsRecorder.init(applicationContext)
-        BatteryStatsRecorder.startCapture()
+        stopCapture()
+        val capture = Capture()
+        activeCapture = capture
         BatteryStatsRecorder.optimize()
 
         if (!receiverRegistered) {
-            ContextCompat.registerReceiver(this, powerReceiver, IntentFilter().apply {
+            lastBatteryBroadcast = ContextCompat.registerReceiver(this, powerReceiver, IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_CHANGED)
                 addAction(Intent.ACTION_POWER_CONNECTED)
                 addAction(Intent.ACTION_POWER_DISCONNECTED)
             }, ContextCompat.RECEIVER_EXPORTED)
             receiverRegistered = true
         }
-        updateScreenState()
-        restartTimer()
+        periodic = sampler.scheduleWithFixedDelay({
+            if (activeCapture === capture) {
+                val time = ObservationTime()
+                addRecordItem(capture, time, batteryIntent = getBatteryChangedIntent(applicationContext))
+            }
+        }, 0L, RECORD_INTERVAL_SCREEN_ON_MS, TimeUnit.MILLISECONDS)
     }
 
     override fun onInterrupt() { }
 
     override fun onDestroy() {
         serviceCreated = false
-        stopTimer()
+        stopCapture()
         if (receiverRegistered) unregisterReceiver(powerReceiver)
         receiverRegistered = false
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) {
-            return
-        }
-
-        updateForegroundPackageFromEvent(event)
-        if (timerIdle) {
-            updateScreenState()
-            timerIdle = !isScreenOn() && !isCharging()
-        }
+    override fun onUnbind(intent: Intent?): Boolean {
+        stopCapture()
+        return super.onUnbind(intent)
     }
 
-    @Synchronized
-    private fun addRecordItem(powerEvent: Int = 0, now: Long = GetTimeStamp()) {
-        val screenOnBefore = updateScreenState()
-        val charging = isCharging()
-        timerIdle = !screenOnBefore && !charging
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val capture = activeCapture ?: return
+        val type = event?.eventType ?: return
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            type != AccessibilityEvent.TYPE_VIEW_FOCUSED
+        ) return
+        val pkgName = event.packageName?.toString() ?: return
+        if (!isIgnoredPackage(pkgName)) capture.foregroundPackage = pkgName
+    }
 
-        if (powerEvent == 0 && shouldSkipUnstableScreenOffSample(screenOnBefore)) {
-            return
-        }
-        if (powerEvent == 0 && timerIdle && now - lastScreenOffRecordTimestamp < RECORD_INTERVAL_SCREEN_OFF_SECONDS) {
-            return
-        }
+    private fun addRecordItem(capture: Capture, time: ObservationTime, powerEvent: Int = 0, batteryIntent: Intent?) {
+        val screenOnBefore = updateScreenState(capture)
+        val batteryStatus = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS,
+            BatteryManager.BATTERY_STATUS_UNKNOWN) ?: BatteryManager.BATTERY_STATUS_UNKNOWN
+        val charging = batteryStatus == BatteryManager.BATTERY_STATUS_CHARGING ||
+            batteryStatus == BatteryManager.BATTERY_STATUS_FULL
+        val idle = !screenOnBefore && !charging
+        if (powerEvent == 0 && !screenOnBefore &&
+            time.elapsedMs - capture.lastScreenChangeMs < SCREEN_STATE_SETTLE_MS
+        ) return
+        val lastIdleSample = capture.lastIdleSampleMs
+        if (powerEvent == 0 && idle && lastIdleSample != null &&
+            time.elapsedMs - lastIdleSample < RECORD_INTERVAL_SCREEN_OFF_MS
+        ) return
+        val voltage = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+        val millivolts = if (voltage in 1..999) voltage * 1000 else voltage
+        val current = BatteryStatsProvider.getBatteryCurrent(applicationContext)
 
         val keyguardLockedBefore = isKeyguardLocked()
         val foregroundPkgName = if (screenOnBefore && !keyguardLockedBefore) {
-            if (powerEvent == 0) getForegroundAppPackageName() else lastForegroundPkgName ?: "other"
+            if (powerEvent == 0) getForegroundAppPackageName(capture) else capture.foregroundPackage ?: "other"
         } else {
             "other"
         }
 
-        val context = applicationContext
-        val batteryIntent = getBatteryChangedIntent(context)
-        var batteryVoltage = 0
-        var batteryStatus = BatteryManager.BATTERY_STATUS_UNKNOWN
-        var batteryPercentage = 0
-        var batteryTemperature = 0
-        if (batteryIntent != null) {
-            batteryVoltage = batteryIntent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)
-            if (batteryVoltage in 1..999) {
-                batteryVoltage *= 1000
-            }
-            batteryStatus = batteryIntent.getIntExtra(
-                BatteryManager.EXTRA_STATUS,
-                BatteryManager.BATTERY_STATUS_UNKNOWN
-            )
-            batteryPercentage = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0)
-            batteryTemperature =
-                batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10
-        }
-        val batteryPower = batteryVoltage *
-                BatteryStatsProvider.getBatteryCurrent(context) / 1000
-        val screenOnAfter = updateScreenState()
-        if (powerEvent == 0 && screenOnAfter != screenOnBefore) {
-            timerIdle = !screenOnAfter && !isCharging()
-            return
-        }
-        if (powerEvent == 0 && shouldSkipUnstableScreenOffSample(screenOnAfter)) {
-            return
-        }
-        timerIdle = !screenOnAfter && !isCharging()
-        if (timerIdle) {
-            lastScreenOffRecordTimestamp = GetTimeStamp()
-        }
+        val screenOnAfter = updateScreenState(capture)
+        if (powerEvent == 0 && screenOnAfter != screenOnBefore) return
+        if (!screenOnAfter && !charging) capture.lastIdleSampleMs = time.elapsedMs
 
         val pkgName = when {
             !screenOnAfter -> "standby"
@@ -175,36 +183,39 @@ class BackgroundService : AccessibilityService() {
             else -> "other"
         }
         val rawPlugged = batteryIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1) ?: -1
+        val observedConnected = when {
+            rawPlugged < 0 -> -1
+            rawPlugged == 0 -> 0
+            else -> 1
+        }
         val powerConnected = when (powerEvent) {
             1 -> 1
             2 -> 0
-            else -> when {
-                rawPlugged < 0 -> -1
-                rawPlugged == 0 -> 0
-                else -> 1
-            }
+            else -> observedConnected
         }
-        val pluggedType = if (powerEvent == 2) 0 else rawPlugged.coerceAtLeast(0)
-        BatteryStatsRecorder.addItem(
-            pkgName,
-            batteryStatus,
-            batteryPercentage,
-            batteryPower,
-            batteryTemperature,
-            activeNetworkType(),
-            powerConnected,
-            powerEvent,
-            now,
-            pluggedType
-        )
+        val pluggedType = if (observedConnected == powerConnected) rawPlugged.coerceAtLeast(0) else 0
+        BatteryStatsRecorder.addItem(BatteryStatsItem(
+            timestamp = time.utcSeconds,
+            packageName = pkgName,
+            batteryStatus = batteryStatus,
+            batteryPercentage = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1,
+            batteryPower = millivolts * current / 1000,
+            batteryTemperature = (batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10,
+            networkType = activeNetworkType(capture),
+            powerConnected = powerConnected,
+            powerEvent = powerEvent,
+            captureId = capture.id,
+            pluggedType = pluggedType,
+            elapsedRealtimeMs = time.elapsedMs
+        ))
     }
 
-    private fun activeNetworkType(): Int {
+    private fun activeNetworkType(capture: Capture): Int {
         return try {
             val manager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             val caps = manager.activeNetwork?.let { manager.getNetworkCapabilities(it) }
             if (caps == null) {
-                lastOnlineNetwork = null
+                capture.lastOnlineNetwork = null
                 return HistoryNetwork.OFFLINE.code
             }
             val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
@@ -221,12 +232,12 @@ class BackgroundService : AccessibilityService() {
                 wifi = wifi,
                 cellular = cellular,
                 other = other,
-                previousOnline = lastOnlineNetwork
+                previousOnline = capture.lastOnlineNetwork
             )
-            lastOnlineNetwork = resolved.takeIf { it != HistoryNetwork.OFFLINE }
+            capture.lastOnlineNetwork = resolved.takeIf { it != HistoryNetwork.OFFLINE }
             resolved.code
         } catch (_: Exception) {
-            lastOnlineNetwork = null
+            capture.lastOnlineNetwork = null
             HistoryNetwork.OFFLINE.code
         }
     }
@@ -240,12 +251,11 @@ class BackgroundService : AccessibilityService() {
         }
     }
 
-    private fun getForegroundAppPackageName(): String {
-        return getForegroundAppPackageNameFromWindows()
+    private fun getForegroundAppPackageName(capture: Capture): String {
+        val resolved = getForegroundAppPackageNameFromWindows()
             ?: getForegroundAppPackageNameFromActiveRoot()
             ?: getForegroundAppPackageNameFromUsageEvents()
-            ?: lastForegroundPkgName
-            ?: "other"
+        return resolved?.also { capture.foregroundPackage = it } ?: capture.foregroundPackage ?: "other"
     }
 
     private fun getForegroundAppPackageNameFromWindows(): String? {
@@ -262,7 +272,7 @@ class BackgroundService : AccessibilityService() {
                 bestPkgName = pkgName
             }
         }
-        return bestPkgName?.also { rememberForegroundPackage(it) }
+        return bestPkgName
     }
 
     private fun getForegroundAppPackageNameFromActiveRoot(): String? {
@@ -270,7 +280,7 @@ class BackgroundService : AccessibilityService() {
         if (isIgnoredPackage(pkgName)) {
             return null
         }
-        return pkgName.also { rememberForegroundPackage(it) }
+        return pkgName
     }
 
     @Suppress("deprecation")
@@ -308,25 +318,7 @@ class BackgroundService : AccessibilityService() {
                 }
             }
         }
-        return foregroundPkgName?.also { rememberForegroundPackage(it) }
-    }
-
-    private fun updateForegroundPackageFromEvent(event: AccessibilityEvent) {
-        when (event.eventType) {
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
-            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
-            AccessibilityEvent.TYPE_VIEW_FOCUSED -> Unit
-            else -> return
-        }
-
-        val pkgName = event.packageName?.toString() ?: return
-        if (!isIgnoredPackage(pkgName)) {
-            rememberForegroundPackage(pkgName)
-        }
-    }
-
-    private fun rememberForegroundPackage(pkgName: String) {
-        lastForegroundPkgName = pkgName
+        return foregroundPkgName
     }
 
     private val ignoredPackageRegexes = listOf(
@@ -343,23 +335,10 @@ class BackgroundService : AccessibilityService() {
         return ignoredPackageRegexes.any { it.containsMatchIn(pkgName) }
     }
 
-    private fun restartTimer() {
-        stopTimer()
-        lastOnlineNetwork = null
-
-        timerIdle = !updateScreenState() && !isCharging()
-        val newTimer = Timer("BatteryStatsTimer", true)
-        newTimer.schedule(object : TimerTask() {
-            override fun run() {
-                addRecordItem()
-            }
-        }, 0L, RECORD_INTERVAL_SCREEN_ON_MS)
-        timer = newTimer
-    }
-
-    private fun stopTimer() {
-        timer?.cancel()
-        timer = null
+    private fun stopCapture() {
+        activeCapture = null
+        periodic?.cancel(false)
+        periodic = null
     }
 
     private fun isScreenOn(): Boolean {
@@ -378,25 +357,13 @@ class BackgroundService : AccessibilityService() {
         }
     }
 
-    private fun updateScreenState(screenOn: Boolean = isScreenOn()): Boolean {
-        val now = GetTimeStamp()
-        val previousScreenOn = lastScreenOn
-        if (previousScreenOn == null || previousScreenOn != screenOn) {
-            lastScreenOn = screenOn
-            lastScreenStateChangedTimestamp = now
+    private fun updateScreenState(capture: Capture): Boolean {
+        val screenOn = isScreenOn()
+        if (capture.lastScreenOn != screenOn) {
+            capture.lastScreenOn = screenOn
+            capture.lastScreenChangeMs = SystemClock.elapsedRealtime()
         }
         return screenOn
-    }
-
-    private fun shouldSkipUnstableScreenOffSample(screenOn: Boolean): Boolean {
-        return !screenOn &&
-                GetTimeStamp() - lastScreenStateChangedTimestamp < SCREEN_STATE_SETTLE_SECONDS
-    }
-
-    private fun isCharging(): Boolean {
-        val status = BatteryStatsProvider.getBatteryStatus(applicationContext)
-        return status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                status == BatteryManager.BATTERY_STATUS_FULL
     }
 
     private fun isKeyguardLocked(): Boolean {

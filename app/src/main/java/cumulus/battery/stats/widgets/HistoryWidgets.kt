@@ -91,8 +91,9 @@ enum class HistoryBadgeSize(
     )
 }
 
-fun historyLabel(timestamp: Long, pattern: String = "MM-dd HH:mm"): String =
-    historyTime(timestamp, Build.VERSION.SDK_INT >= Build.VERSION_CODES.P, TimeZone.getDefault(), pattern)
+fun historyLabel(timestamp: Long, pattern: String = "MM-dd HH:mm", usesUtcTime: Boolean = false): String =
+    historyTime(timestamp, !usesUtcTime && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P,
+        TimeZone.getDefault(), pattern)
 
 @Composable
 fun HistoryPage(
@@ -364,7 +365,7 @@ fun HistoryHeadline(text: String) {
 }
 
 @Composable
-fun HistoryDateRange(start: Long, end: Long) {
+fun HistoryDateRange(start: Long, end: Long, usesUtcTime: Boolean) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val measurer = rememberTextMeasurer()
         val style = LocalTextStyle.current.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -372,7 +373,7 @@ fun HistoryDateRange(start: Long, end: Long) {
         val wrap = remember(measurer, style, width) {
             measurer.measure("12月28日 23:59~12月28日 23:59", style, softWrap = false).size.width > width
         }
-        val range = historyRange(start, end, ::historyLabel)
+        val range = historyRange(start, end) { timestamp, pattern -> historyLabel(timestamp, pattern, usesUtcTime) }
         val dateText = when {
             !wrap -> range
             range.substringAfter('~').contains('月') -> range.replace("~", "\n~")
