@@ -11,6 +11,7 @@ class BatteryDataSQLHelper(context: Context) :
     SQLiteOpenHelper(context, "battery_data.db", null, 4) {
 
     companion object {
+        private const val ACTIVE_CHARGING_PAGE_SIZE = 256
         private var instance: BatteryDataSQLHelper? = null
 
         @Synchronized
@@ -210,15 +211,25 @@ class BatteryDataSQLHelper(context: Context) :
 
     fun readActiveChargingRecords(): List<BatteryStatsItem> = try {
         val records = mutableListOf<BatteryStatsItem>()
-        readableDatabase.query(tableName, columns, null, null, null, null, "sampleId DESC").use { cursor ->
-            while (cursor.moveToNext()) {
-                val item = cursor.toRecord()
-                val next = records.lastOrNull()
-                if (!item.isActiveChargingSample() || next != null &&
-                    (next.captureId != item.captureId || next.millisSince(item) !in 0L..(HISTORY_GAP_SECONDS * 1000))
-                ) break
-                records.add(item)
+        val database = readableDatabase
+        while (true) {
+            val before = records.lastOrNull()
+            val more = database.query(
+                tableName, columns, before?.let { "sampleId < ?" },
+                before?.let { arrayOf(it.sampleId.toString()) }, null, null,
+                "sampleId DESC", ACTIVE_CHARGING_PAGE_SIZE.toString()
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val item = cursor.toRecord()
+                    val next = records.lastOrNull()
+                    if (!item.isActiveChargingSample() || next != null &&
+                        (next.captureId != item.captureId || next.millisSince(item) !in 0L..(HISTORY_GAP_SECONDS * 1000))
+                    ) return@use false
+                    records.add(item)
+                }
+                cursor.count == ACTIVE_CHARGING_PAGE_SIZE
             }
+            if (!more) break
         }
         records.asReversed()
     } catch (e: Exception) {
