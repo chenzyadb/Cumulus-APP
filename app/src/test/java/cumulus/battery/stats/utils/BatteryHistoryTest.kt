@@ -47,7 +47,7 @@ class BatteryHistoryTest {
         val report = data.analysis(data.sessions.single()).analyzeCharging().chargingStats
         assertEquals(24L, report.duration)
         assertEquals(12, report.percentageDifference)
-        assertEquals(6000, report.averagePower)
+        assertEquals(5545, report.averagePower)
         assertEquals(35, report.averageTemperature)
     }
     @Test fun fullAndNotChargingDoNotEndPhysicalCharging() {

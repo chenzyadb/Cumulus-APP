@@ -19,6 +19,62 @@ class BatteryStatsRecordAnalysisTest {
         assertEquals(2, report.screenOn.usedPercentage)
     }
 
+    @Test fun pluggedBatteryDropIsNotReportedAsCharging() {
+        val rows = (0..14).map { index ->
+            BatteryStatsItem(
+                timestamp = 100L + index * 30L,
+                batteryStatus = BatteryManager.BATTERY_STATUS_NOT_CHARGING,
+                batteryPercentage = 80 - index / 3,
+                batteryPower = -2000,
+                batteryTemperature = 32,
+                powerConnected = 1,
+                powerEvent = if (index == 0) 1 else 0
+            )
+        } + BatteryStatsItem(
+            timestamp = 550,
+            batteryPercentage = 75,
+            batteryPower = 9000,
+            batteryTemperature = 99,
+            powerConnected = 0,
+            powerEvent = 2
+        )
+        val history = HistorySnapshot.build(rows, now = 600)
+        val report = history.analysis(history.sessions.single()).analyzeCharging().chargingStats
+
+        assertEquals(-5, report.percentageDifference)
+        assertEquals(0, report.averagePower)
+        assertEquals(0, report.maxPower)
+        assertEquals(32, report.maxTemperature)
+        assertEquals(450L, report.duration)
+        assertEquals(450f to 75f, report.percentageDataPoints.last())
+        assertEquals(420f to 0f, report.powerDataPoints.last())
+    }
+
+    @Test fun chargingAverageIsWeightedByCoveredTimeAndLevelUsesEndpoints() {
+        val rows = (0..10).map { index ->
+            BatteryStatsItem(
+                timestamp = 100L + index,
+                batteryStatus = BatteryManager.BATTERY_STATUS_CHARGING,
+                batteryPercentage = if (index == 0) 80 else 85,
+                batteryPower = 6000,
+                batteryTemperature = 32,
+                powerConnected = 1,
+                powerEvent = if (index == 0) 1 else 0
+            )
+        } + BatteryStatsItem(
+            timestamp = 130,
+            batteryPercentage = 80,
+            powerConnected = 1,
+            batteryPower = -2000
+        ) + BatteryStatsItem(timestamp = 140, batteryPercentage = 80, powerConnected = 0, powerEvent = 2)
+        val history = HistorySnapshot.build(rows, now = 200)
+        val report = history.analysis(history.sessions.single()).analyzeCharging().chargingStats
+
+        assertEquals(0, report.percentageDifference)
+        assertEquals(4000, report.averagePower)
+        assertEquals(6000, report.maxPower)
+    }
+
     @Test fun chargingOnlyHasNoDischarge() {
         val rows = (0..12).map { BatteryStatsItem(100L + it * 2, "app", 2, 20 + it, 5000, 30) }
         val report = BatteryStatsRecordAnalysis(rows).analyzePowerConsumption(5000)

@@ -159,13 +159,17 @@ fun ChargingBasicInfoBar(chargingStats: BatteryStatsReport) {
             ) {
                 val chargingPercentage = chargingStats.percentageDifference
                 Text(
-                    text = "充入电量",
+                    text = when {
+                        chargingPercentage < 0 -> "电量回落"
+                        chargingPercentage > 0 -> "充入电量"
+                        else -> "电量净变化"
+                    },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.secondary
                 )
                 Text(
-                    text = "${chargingPercentage}%",
+                    text = "${kotlin.math.abs(chargingPercentage)}%",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = cumulusColor().blue,
@@ -183,7 +187,7 @@ fun ChargingBasicInfoBar(chargingStats: BatteryStatsReport) {
                 val maxPowerText =
                     String.format("%.2f", chargingStats.maxPower.toFloat() / 1000)
                 Text(
-                    text = "最高功率",
+                    text = "最高充入功率",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.secondary
@@ -218,7 +222,7 @@ fun ChargingBasicInfoBar(chargingStats: BatteryStatsReport) {
                         chargingStats.averagePower.toFloat() / 1000
                     )
                 Text(
-                    text = "平均功率",
+                    text = "平均充入功率",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.secondary
@@ -312,7 +316,7 @@ fun ChargingPowerTemperatureChart(chargingStats: BatteryStatsReport) {
             dataPointList1 = chargingStats.temperatureDataPoints,
             line0Color = cumulusColor().blue,
             line1Color = cumulusColor().pink,
-            line0Title = "功率(W)",
+            line0Title = "充入功率(W)",
             line1Title = "温度(°C)"
         )
     }

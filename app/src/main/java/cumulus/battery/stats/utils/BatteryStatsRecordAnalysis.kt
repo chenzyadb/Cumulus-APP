@@ -82,7 +82,8 @@ class BatteryStatsRecordAnalysis private constructor(
     private val dischargingRecords: List<BatteryStatsItem>,
     private val chargingRecords: List<BatteryStatsItem>,
     private val historical: Boolean,
-    private val endpointTimestamp: Long? = null
+    private val endpointTimestamp: Long? = null,
+    private val chargingEndpoint: BatteryStatsItem? = null
 ) {
     constructor(records: List<BatteryStatsItem>) : this(records, emptyList(), emptyList(), false)
 
@@ -97,13 +98,15 @@ class BatteryStatsRecordAnalysis private constructor(
         fun forSession(session: Session, healthRecords: List<BatteryStatsItem>): BatteryStatsRecordAnalysis {
             val endpoint = session.samples.last().toRecord().copy(
                 timestamp = session.endpoint.timestamp, batteryPercentage = session.endpoint.percentage)
-            val selected = session.samples.map { it.toRecord() } + endpoint
+            val samples = session.samples.map(HistorySample::toRecord)
+            val charging = session.ref.kind == SessionKind.CHARGING
             return BatteryStatsRecordAnalysis(
                 healthRecords,
-                if (session.ref.kind == SessionKind.DISCHARGING) selected else emptyList(),
-                if (session.ref.kind == SessionKind.CHARGING) selected else emptyList(),
+                if (charging) emptyList() else samples + endpoint,
+                if (charging) samples else emptyList(),
                 true,
-                session.endpoint.timestamp
+                session.endpoint.timestamp,
+                chargingEndpoint = session.endpoint.toRecord().takeIf { charging }
             )
         }
     }
@@ -156,8 +159,7 @@ class BatteryStatsRecordAnalysis private constructor(
     }
 
     private fun generateBatteryStatsReport(
-        records: List<BatteryStatsItem>,
-        useElapsedDuration: Boolean = false
+        records: List<BatteryStatsItem>
     ): BatteryStatsReport? {
         val includesEndpoint = endpointTimestamp != null && records.lastOrNull()?.timestamp == endpointTimestamp
         if (records.size - (if (includesEndpoint) 1 else 0) > 10) {
@@ -205,14 +207,8 @@ class BatteryStatsRecordAnalysis private constructor(
                 if (historical && intervalDuration > HISTORY_GAP_SECONDS) {
                     continue
                 }
-                if (useElapsedDuration && intervalDuration > 0L) {
-                    durationSinceStart = if (historical) durationSinceStart + intervalDuration
-                        else timestampList[i] - timestampList.first()
-                } else if (!useElapsedDuration && intervalDuration in 0L until 5L) {
-                    durationSinceStart += intervalDuration
-                } else {
-                    continue
-                }
+                if (intervalDuration !in 0L until 5L) continue
+                durationSinceStart += intervalDuration
                 percentageDataPoints.add(
                     Pair(durationSinceStart.toFloat(), percentageList[i].toFloat())
                 )
@@ -322,7 +318,7 @@ class BatteryStatsRecordAnalysis private constructor(
         )
     }
 
-    private fun calculateUsagePercentageDataPoints(): DataPointList {
+    fun calculateUsagePercentageDataPoints(): DataPointList {
         if (records.isNotEmpty()) {
             val percentageDataPoints: DataPointMutableList = mutableListOf()
             val minTimestamp = GetTimeStamp() - 24L * 3600L
@@ -524,14 +520,48 @@ class BatteryStatsRecordAnalysis private constructor(
     }
 
     private fun calculateChargingStats(): BatteryStatsReport {
-        val batteryStatsReport = generateBatteryStatsReport(
-            selectedChargingRecords,
-            useElapsedDuration = true
-        )
-        if (batteryStatsReport != null) {
-            return batteryStatsReport
+        val samples = selectedChargingRecords
+        if (samples.size <= 10) return BatteryStatsReport()
+
+        val first = samples.first()
+        val last = chargingEndpoint ?: samples.last()
+        val levels: DataPointMutableList = mutableListOf()
+        val powers: DataPointMutableList = mutableListOf()
+        val temperatures: DataPointMutableList = mutableListOf()
+        var observedDuration = 0L
+        var observedPowerDuration = 0L
+        var weightedPower = 0.0
+
+        for ((index, sample) in samples.withIndex()) {
+            val power = sample.batteryPower.coerceAtLeast(0)
+            val plottedTime = if (historical) observedDuration else sample.timestamp - first.timestamp
+            levels.add(plottedTime.toFloat() to sample.batteryPercentage.toFloat())
+            powers.add(plottedTime.toFloat() to power / 1000f)
+            temperatures.add(plottedTime.toFloat() to sample.batteryTemperature.toFloat())
+
+            val next = samples.getOrNull(index + 1) ?: chargingEndpoint ?: continue
+            val interval = next.timestamp - sample.timestamp
+            if (interval !in 1..HISTORY_GAP_SECONDS) continue
+            observedDuration += interval
+            if (next !== chargingEndpoint) {
+                val nextPower = next.batteryPower.coerceAtLeast(0)
+                weightedPower += (power.toDouble() + nextPower) / 2 * interval
+                observedPowerDuration += interval
+            }
         }
-        return BatteryStatsReport()
+        val duration = if (historical) observedDuration else last.timestamp - first.timestamp
+        if (chargingEndpoint != null) levels.add(duration.toFloat() to last.batteryPercentage.toFloat())
+        return BatteryStatsReport(
+            duration = duration.coerceAtLeast(0),
+            percentageDifference = last.batteryPercentage - first.batteryPercentage,
+            averagePower = if (observedPowerDuration > 0) (weightedPower / observedPowerDuration).toInt() else 0,
+            maxPower = samples.maxOf { it.batteryPower.coerceAtLeast(0) },
+            averageTemperature = samples.map { it.batteryTemperature }.average().toInt(),
+            maxTemperature = samples.maxOf { it.batteryTemperature },
+            percentageDataPoints = levels,
+            powerDataPoints = powers,
+            temperatureDataPoints = temperatures
+        )
     }
 
     private fun calculateBatteryHealth(): BatteryHealthReport {
