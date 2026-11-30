@@ -199,72 +199,64 @@ internal fun historySessionGroups(
 
 internal sealed interface HistorySelectionMode {
     data object Idle : HistorySelectionMode
-    data class Active(
-        val selectedKeys: Set<DeletedSessionKey>,
-        val confirmDelete: Boolean = false,
-        val deleting: Boolean = false
-    ) : HistorySelectionMode
+
+    sealed interface Active : HistorySelectionMode {
+        val selectedKeys: Set<DeletedSessionKey>
+    }
+
+    data class Editing(override val selectedKeys: Set<DeletedSessionKey>) : Active
+    data class Confirming(override val selectedKeys: Set<DeletedSessionKey>) : Active {
+        init { require(selectedKeys.isNotEmpty()) }
+    }
+    data class Deleting(override val selectedKeys: Set<DeletedSessionKey>) : Active {
+        init { require(selectedKeys.isNotEmpty()) }
+    }
 
     val isActive: Boolean get() = this is Active
-    val isDeleting: Boolean get() = (this as? Active)?.deleting == true
 
     fun enter(key: DeletedSessionKey): HistorySelectionMode =
-        if (isDeleting) this else Active(selectedKeys = setOf(key))
+        if (this is Idle) Editing(setOf(key)) else this
 
-    fun exit(): HistorySelectionMode =
-        if (isDeleting) this else Idle
+    fun exit(): HistorySelectionMode = when (this) {
+        is Confirming -> dismissDelete()
+        is Deleting -> this
+        else -> Idle
+    }
 
     fun toggle(key: DeletedSessionKey): HistorySelectionMode {
-        val active = this as? Active ?: return this
-        if (active.deleting) return this
-        val next = if (key in active.selectedKeys) active.selectedKeys - key else active.selectedKeys + key
-        return active.copy(selectedKeys = next, confirmDelete = active.confirmDelete && next.isNotEmpty())
+        if (this !is Editing) return this
+        val next = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+        return copy(selectedKeys = next)
     }
 
     fun toggleBatch(keys: Collection<DeletedSessionKey>): HistorySelectionMode {
-        val active = this as? Active ?: return this
-        if (active.deleting || keys.isEmpty()) return this
+        if (this !is Editing || keys.isEmpty()) return this
         val keySet = if (keys is Set<DeletedSessionKey>) keys else keys.toSet()
-        val next = if (keySet.all { it in active.selectedKeys }) {
-            active.selectedKeys - keySet
+        val next = if (keySet.all { it in selectedKeys }) {
+            selectedKeys - keySet
         } else {
-            active.selectedKeys + keySet
+            selectedKeys + keySet
         }
-        return active.copy(selectedKeys = next, confirmDelete = active.confirmDelete && next.isNotEmpty())
+        return copy(selectedKeys = next)
     }
 
-    fun requestDelete(): HistorySelectionMode {
-        val active = this as? Active ?: return this
-        if (active.deleting || active.selectedKeys.isEmpty()) return this
-        return active.copy(confirmDelete = true)
-    }
+    fun requestDelete(): HistorySelectionMode =
+        if (this is Editing && selectedKeys.isNotEmpty()) Confirming(selectedKeys) else this
 
-    fun dismissDelete(): HistorySelectionMode {
-        val active = this as? Active ?: return this
-        if (active.deleting || !active.confirmDelete) return this
-        return active.copy(confirmDelete = false)
-    }
+    fun dismissDelete(): HistorySelectionMode =
+        if (this is Confirming) Editing(selectedKeys) else this
 
-    fun beginDelete(): HistorySelectionMode {
-        val active = this as? Active ?: return this
-        if (active.deleting || active.selectedKeys.isEmpty()) return this
-        return active.copy(confirmDelete = false, deleting = true)
-    }
+    fun beginDelete(): Deleting? =
+        if (this is Confirming) Deleting(selectedKeys) else null
 
-    fun failDelete(): HistorySelectionMode {
-        val active = this as? Active ?: return this
-        return if (active.deleting) active.copy(deleting = false) else this
-    }
+    fun failDelete(): HistorySelectionMode =
+        if (this is Deleting) Editing(selectedKeys) else this
 
     fun pruneToVisible(visibleKeys: Set<DeletedSessionKey>): HistorySelectionMode {
-        val active = this as? Active ?: return this
-        if (active.deleting) return this
-        val pruned = active.selectedKeys.intersect(visibleKeys)
-        if (pruned.size == active.selectedKeys.size) return this
-        return active.copy(
-            selectedKeys = pruned,
-            confirmDelete = active.confirmDelete && pruned.isNotEmpty()
-        )
+        if (this !is Active || this is Deleting) return this
+        val pruned = selectedKeys.intersect(visibleKeys)
+        if (pruned.size == selectedKeys.size) return this
+        return if (this is Confirming && pruned.isNotEmpty()) Confirming(pruned) else Editing(pruned)
     }
 }
 
@@ -462,6 +454,10 @@ private fun Calendar.isSameDay(other: Calendar): Boolean =
     get(Calendar.ERA) == other.get(Calendar.ERA) &&
         get(Calendar.YEAR) == other.get(Calendar.YEAR) &&
         get(Calendar.DAY_OF_YEAR) == other.get(Calendar.DAY_OF_YEAR)
+
+internal fun isSameHistoryDay(
+    first: Long, second: Long, wallClockEncoding: Boolean, zone: TimeZone
+): Boolean = historyCalendar(first, wallClockEncoding, zone).isSameDay(historyCalendar(second, wallClockEncoding, zone))
 
 private fun Calendar.formatHourMinute(): String = String.format(
     Locale.getDefault(),

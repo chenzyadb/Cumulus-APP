@@ -166,6 +166,63 @@ class HistorySnapshotStoreTest {
     }
 
     @Test
+    fun detailReferenceMustMatchFreshSessionEvenIfItsFirstBoundaryIsUnchanged() = runBlocking {
+        val time = AtomicLong(225)
+        val reads = AtomicInteger()
+        withStore(time, { now ->
+            when (reads.incrementAndGet()) {
+                1 -> HistorySnapshot.build(records, now)
+                2 -> error("history read failed")
+                else -> HistorySnapshot.build(records.dropLast(1) + row(225, event = 1), now)
+            }
+        }) { store ->
+            store.warm()
+            val original = ready(store)
+            val ref = original.data.sessions.single().ref
+            assertEquals(ref, store.resolve(original, ref)?.ref)
+
+            store.committed(row(225, event = 1))
+            val failed = awaitState(store) { it is State.Content && it.refresh == Refresh.RefreshFailed } as State.Content
+            assertEquals(ref, failed.sessions.single().ref)
+            assertNull(store.resolve(failed.loaded, ref))
+
+            store.warm()
+            val replacement = fresh(store, original)
+            val newRef = replacement.data.sessions.single().ref
+            assertEquals(ref.firstTimestamp, newRef.firstTimestamp)
+            assertNull(store.resolve(replacement, ref))
+            assertEquals(newRef, store.resolve(replacement, newRef)?.ref)
+        }
+    }
+
+    @Test
+    fun ordinarySampleCommittedDuringReadIsAvailableInThePublishedChartTail() = runBlocking {
+        val time = AtomicLong(220)
+        val readStarted = CountDownLatch(1)
+        val releaseRead = CountDownLatch(1)
+        try {
+            withStore(time, { now ->
+                readStarted.countDown()
+                check(releaseRead.await(5, TimeUnit.SECONDS))
+                HistorySnapshot.build(records, now)
+            }) { store ->
+                store.warm()
+                assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+                time.set(225)
+                store.committed(row(225))
+                releaseRead.countDown()
+
+                val loaded = ready(store)
+                val session = loaded.snapshot.sessions.single()
+                val input = checkNotNull(store.chartInput(loaded, session))
+                assertEquals(listOf(225L), input.tail.map { it.timestamp })
+            }
+        } finally {
+            releaseRead.countDown()
+        }
+    }
+
+    @Test
     fun confirmedDeletionStaysHiddenAcrossRepeatedRefreshFailures() = runBlocking {
         val reads = AtomicInteger()
         val time = AtomicLong(220)

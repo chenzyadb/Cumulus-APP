@@ -296,63 +296,60 @@ class BatteryHistoryTest {
 
         val idle: HistorySelectionMode = HistorySelectionMode.Idle
         assertFalse(idle.isActive)
-        assertFalse(idle.isDeleting)
         assertSame(idle, idle.toggle(k1))
         assertSame(idle, idle.toggleBatch(listOf(k1)))
         assertSame(idle, idle.requestDelete())
         assertSame(idle, idle.dismissDelete())
-        assertSame(idle, idle.beginDelete())
+        assertNull(idle.beginDelete())
         assertSame(idle, idle.failDelete())
         assertSame(idle, idle.pruneToVisible(setOf(k1)))
 
-        val entered = idle.enter(k1) as HistorySelectionMode.Active
+        val entered = idle.enter(k1) as HistorySelectionMode.Editing
         assertTrue(entered.isActive)
-        assertFalse(entered.isDeleting)
         assertEquals(setOf(k1), entered.selectedKeys)
+        assertNull(entered.beginDelete())
 
-        val toggled = entered.toggle(k2) as HistorySelectionMode.Active
+        val toggled = entered.toggle(k2) as HistorySelectionMode.Editing
         assertEquals(setOf(k1, k2), toggled.selectedKeys)
-        assertEquals(setOf(k2), (toggled.toggle(k1) as HistorySelectionMode.Active).selectedKeys)
+        assertEquals(setOf(k2), (toggled.toggle(k1) as HistorySelectionMode.Editing).selectedKeys)
 
-        val batchAll = entered.toggleBatch(listOf(k1, k2)) as HistorySelectionMode.Active
+        val batchAll = entered.toggleBatch(listOf(k1, k2)) as HistorySelectionMode.Editing
         assertEquals(setOf(k1, k2), batchAll.selectedKeys)
-        val batchNone = batchAll.toggleBatch(listOf(k1, k2)) as HistorySelectionMode.Active
+        val batchNone = batchAll.toggleBatch(listOf(k1, k2)) as HistorySelectionMode.Editing
         assertEquals(emptySet<DeletedSessionKey>(), batchNone.selectedKeys)
         assertSame(batchNone, batchNone.toggleBatch(emptyList()))
         assertSame(batchNone, batchNone.requestDelete())
-        assertSame(batchNone, batchNone.beginDelete())
+        assertNull(batchNone.beginDelete())
 
-        val allSelected = entered.toggleBatch(listOf(k1, k2, k3)) as HistorySelectionMode.Active
+        val allSelected = entered.toggleBatch(listOf(k1, k2, k3)) as HistorySelectionMode.Editing
         assertEquals(setOf(k1, k2, k3), allSelected.selectedKeys)
 
-        val confirming = allSelected.requestDelete() as HistorySelectionMode.Active
-        assertTrue(confirming.confirmDelete)
-        assertFalse(confirming.deleting)
-        val dismissed = confirming.dismissDelete() as HistorySelectionMode.Active
-        assertFalse(dismissed.confirmDelete)
+        val confirming = allSelected.requestDelete() as HistorySelectionMode.Confirming
+        assertEquals(allSelected.selectedKeys, confirming.selectedKeys)
+        assertSame(confirming, confirming.toggle(k1))
+        assertSame(confirming, confirming.toggleBatch(listOf(k1, k2)))
+        assertEquals(allSelected, confirming.dismissDelete())
+        assertEquals(allSelected, confirming.exit())
+        assertNull(confirming.dismissDelete().beginDelete())
 
-        val prunedWithConfirm = confirming.pruneToVisible(setOf(k1, k3)) as HistorySelectionMode.Active
+        val prunedWithConfirm = confirming.pruneToVisible(setOf(k1, k3)) as HistorySelectionMode.Confirming
         assertEquals(setOf(k1, k3), prunedWithConfirm.selectedKeys)
-        assertTrue(prunedWithConfirm.confirmDelete)
-        val prunedEmpty = confirming.pruneToVisible(emptySet()) as HistorySelectionMode.Active
+        val prunedEmpty = confirming.pruneToVisible(emptySet()) as HistorySelectionMode.Editing
         assertTrue(prunedEmpty.selectedKeys.isEmpty())
-        assertFalse(prunedEmpty.confirmDelete)
+        assertNull(prunedEmpty.beginDelete())
 
-        val deleting = confirming.beginDelete() as HistorySelectionMode.Active
-        assertFalse(deleting.confirmDelete)
-        assertTrue(deleting.deleting)
-        assertTrue(deleting.isDeleting)
+        val deleting = checkNotNull(confirming.beginDelete())
+        assertEquals(confirming.selectedKeys, deleting.selectedKeys)
         assertSame(deleting, deleting.exit())
         assertSame(deleting, deleting.enter(k2))
         assertSame(deleting, deleting.toggle(k1))
         assertSame(deleting, deleting.toggleBatch(listOf(k1, k2)))
         assertSame(deleting, deleting.requestDelete())
         assertSame(deleting, deleting.dismissDelete())
-        assertSame(deleting, deleting.beginDelete())
+        assertNull(deleting.beginDelete())
         assertSame(deleting, deleting.pruneToVisible(emptySet()))
 
-        val recovered = deleting.failDelete() as HistorySelectionMode.Active
-        assertFalse(recovered.isDeleting)
+        val recovered = deleting.failDelete() as HistorySelectionMode.Editing
         assertEquals(setOf(k1, k2, k3), recovered.selectedKeys)
 
         val exited = recovered.exit()
@@ -400,6 +397,18 @@ class BatteryHistoryTest {
         assertEquals("2025年12月30日", historyDayHeading(dec30NoonUtc, jan1NoonUtc, true, utc))
         assertEquals("2025年11月15日", historyDayHeading(nov15NoonUtc, jan1NoonUtc, true, utc))
         assertEquals("2月10日", historyDayHeading(feb10NoonUtc, mar5NoonUtc, true, utc))
+    }
+
+    @Test fun historyDisplayDayChangesAtMidnightInBothTimestampEncodings() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val shanghai = TimeZone.getTimeZone("Asia/Shanghai")
+        val localMidnight = 1_767_225_600L
+        val shanghaiMidnight = localMidnight - 8 * 3600L
+
+        assertTrue(isSameHistoryDay(localMidnight - 60, localMidnight - 1, true, shanghai))
+        assertFalse(isSameHistoryDay(localMidnight - 1, localMidnight, true, shanghai))
+        assertFalse(isSameHistoryDay(shanghaiMidnight - 1, shanghaiMidnight, false, shanghai))
+        assertTrue(isSameHistoryDay(shanghaiMidnight - 1, shanghaiMidnight, false, utc))
     }
 
     @Test fun historySessionTimeRangeFormatsSameNextAndMultiDaySpans() {

@@ -1,6 +1,9 @@
 package cumulus.battery.stats
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -13,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.lifecycleScope
 import cumulus.battery.stats.objects.BatteryStatsProvider
@@ -34,6 +38,10 @@ class HistoryActivity : ComponentActivity() {
     private var load: Job? = null
     private var opening = false
     private var prefetch: Prefetch? = null
+
+    private val dateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = refreshDisplayDate()
+    }
 
     private class Prefetch(val ready: HistorySnapshotStore.Loaded, val refs: List<SessionRef>) {
         val jobs = mutableListOf<Job>()
@@ -76,6 +84,8 @@ class HistoryActivity : ComponentActivity() {
             val zoneId = displayZoneId
             val currentMode = selectionMode
             val active = currentMode as? HistorySelectionMode.Active
+            val editing = currentMode is HistorySelectionMode.Editing
+            val canInteract = currentMode is HistorySelectionMode.Idle || editing
             val selectedKeys = active?.selectedKeys.orEmpty()
             val wallClockEncoding = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
             val zone = remember(zoneId) { TimeZone.getTimeZone(zoneId) }
@@ -121,14 +131,14 @@ class HistoryActivity : ComponentActivity() {
             val allSelected = visibleKeys.isNotEmpty() && visibleKeys.all { it in selectedKeys }
 
             BackHandler(enabled = currentMode.isActive) {
-                if (!currentMode.isDeleting) exitSelection()
+                exitSelection()
             }
 
             HistoryPage(
                 title = if (active != null) "已选中 ${active.selectedKeys.size} 项" else "历史记录",
                 onBack = {
                     if (currentMode.isActive) {
-                        if (!currentMode.isDeleting) exitSelection()
+                        exitSelection()
                     } else {
                         finish()
                     }
@@ -150,18 +160,18 @@ class HistoryActivity : ComponentActivity() {
                         HistoryDeleteAction(
                             enabled = content != null &&
                                 active.selectedKeys.isNotEmpty() &&
-                                !active.deleting,
+                                editing,
                             onClick = { selectionMode = selectionMode.requestDelete() }
                         )
                         HistorySelectAllAction(
                             allSelected = allSelected,
-                            enabled = visibleKeys.isNotEmpty() && !active.deleting,
+                            enabled = visibleKeys.isNotEmpty() && editing,
                             onClick = { toggleSelectBatch(visibleKeys) }
                         )
                     }
                     HistoryFilterButton(
                         filter = filterSpec,
-                        enabled = !currentMode.isDeleting,
+                        enabled = canInteract,
                         onSelectTier = { tier -> updateFilter(filterSpec.copy(tier = tier)) },
                         onToggleWireless = { show -> updateFilter(filterSpec.copy(showWirelessCharging = show)) }
                     )
@@ -192,7 +202,7 @@ class HistoryActivity : ComponentActivity() {
                                     text = section.day,
                                     selectionMode = currentMode.isActive,
                                     allGroupSelected = allGroupSelected,
-                                    enabled = !currentMode.isDeleting,
+                                    enabled = canInteract,
                                     onToggleGroup = { toggleSelectBatch(section.groupKeys) }
                                 )
                             }
@@ -207,7 +217,7 @@ class HistoryActivity : ComponentActivity() {
                                     lastPercentage = row.lastPercentage,
                                     selectionMode = currentMode.isActive,
                                     selected = isSelected,
-                                    enabled = !currentMode.isDeleting,
+                                    enabled = canInteract,
                                     onClick = {
                                         if (currentMode.isActive) {
                                             toggleSelection(row.key)
@@ -229,10 +239,9 @@ class HistoryActivity : ComponentActivity() {
                 }
             }
 
-            if (active != null && active.confirmDelete && active.selectedKeys.isNotEmpty()) {
+            if (currentMode is HistorySelectionMode.Confirming) {
                 HistoryDeleteConfirmDialog(
-                    selectedCount = active.selectedKeys.size,
-                    deleting = active.deleting,
+                    selectedCount = currentMode.selectedKeys.size,
                     onConfirm = ::confirmDeleteSelected,
                     onDismiss = { selectionMode = selectionMode.dismissDelete() }
                 )
@@ -242,15 +251,30 @@ class HistoryActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        displayClock = GetTimeStamp()
-        displayZoneId = TimeZone.getDefault().id
+        ContextCompat.registerReceiver(this, dateReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        refreshDisplayDate()
         show(history.warm())
         updatePrefetch()
         load = lifecycleScope.launch { history.states.collect { show(history.current()) } }
     }
 
+    private fun refreshDisplayDate() {
+        val zone = TimeZone.getDefault()
+        val now = GetTimeStamp()
+        val wallClockEncoding = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+        if (displayZoneId == zone.id && isSameHistoryDay(displayClock, now, wallClockEncoding, zone)) return
+        displayZoneId = zone.id
+        displayClock = now
+    }
+
     private fun updateFilter(next: HistoryFilterSpec) {
-        if (selectionMode.isDeleting || filterSpec == next) return
+        val mode = selectionMode
+        if (mode is HistorySelectionMode.Confirming || mode is HistorySelectionMode.Deleting || filterSpec == next) return
         filterSpec = next
         BatteryStatsProvider.setHistoryFilterSpec(next)
         pruneSelection()
@@ -258,13 +282,11 @@ class HistoryActivity : ComponentActivity() {
     }
 
     private fun enterSelection(key: DeletedSessionKey) {
-        if (selectionMode.isDeleting) return
         selectionMode = selectionMode.enter(key)
         clearPrefetch()
     }
 
     private fun exitSelection() {
-        if (selectionMode.isDeleting) return
         selectionMode = selectionMode.exit()
         updatePrefetch()
     }
@@ -278,7 +300,7 @@ class HistoryActivity : ComponentActivity() {
     }
 
     private fun pruneSelection() {
-        if (!selectionMode.isActive || selectionMode.isDeleting) return
+        if (!selectionMode.isActive || selectionMode is HistorySelectionMode.Deleting) return
         val sessions = (state as? HistorySnapshotStore.State.Content)?.sessions ?: return
         val visibleKeys = visibleHistorySessions(sessions, filterSpec)
             .mapTo(mutableSetOf()) { it.ref.toDeletedKey() }
@@ -286,12 +308,9 @@ class HistoryActivity : ComponentActivity() {
     }
 
     private fun confirmDeleteSelected() {
-        val active = selectionMode as? HistorySelectionMode.Active ?: return
-        val next = active.beginDelete()
-        if (next === active) return
-        val keys = active.selectedKeys.toList()
-        selectionMode = next
-        BatteryStatsRecorder.deleteHistorySessions(applicationContext, keys) { succeeded ->
+        val deleting = selectionMode.beginDelete() ?: return
+        selectionMode = deleting
+        BatteryStatsRecorder.deleteHistorySessions(applicationContext, deleting.selectedKeys.toList()) { succeeded ->
             if (succeeded) {
                 selectionMode = HistorySelectionMode.Idle
                 updatePrefetch()
@@ -350,9 +369,7 @@ class HistoryActivity : ComponentActivity() {
         prefetch?.completed?.get(row.ref)?.let { history.handOff(it) }
         clearPrefetch()
         startActivity(Intent(this, HistoryDetailActivity::class.java)
-            .putExtra(HistoryDetailActivity.EXTRA_SESSION, row.ref)
-            .putExtra(HistoryDetailActivity.EXTRA_FIRST_PERCENTAGE, row.firstPercentage)
-            .putExtra(HistoryDetailActivity.EXTRA_LAST_PERCENTAGE, row.lastPercentage))
+            .putExtra(HistoryDetailActivity.EXTRA_SESSION, row.ref))
     }
 
     override fun onResume() {
@@ -364,6 +381,7 @@ class HistoryActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        unregisterReceiver(dateReceiver)
         load?.cancel()
         clearPrefetch()
         super.onStop()

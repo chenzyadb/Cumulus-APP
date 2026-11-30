@@ -33,14 +33,18 @@ internal class HistorySnapshotStore(
         val snapshot: HistorySnapshot get() = data.snapshot
     }
 
+    private sealed interface ReadPhase {
+        data object Idle : ReadPhase
+        data object Queued : ReadPhase
+        data class Reading(val generation: Long, val timestamp: Long) : ReadPhase
+    }
+
     private val mutableState = MutableStateFlow<State>(State.InitialLoading)
     val states = mutableState.asStateFlow()
     private var started = false
     private var generation = 0L
-    private var stateGeneration = -1L
     private var mutationsInProgress = 0
-    private var reading = false
-    private var readAt: Long? = null
+    private var readPhase: ReadPhase = ReadPhase.Idle
     private var expiry: Job? = null
     private val tail = TreeMap<Long, HistorySample>()
     private val pendingDeletedKeys = mutableSetOf<DeletedSessionKey>()
@@ -58,8 +62,8 @@ internal class HistorySnapshotStore(
     fun current(): State = current(now())
 
     private fun current(timestamp: Long): State {
-        val loaded = (states.value as? State.Content)?.loaded ?: return states.value
-        if (isStateCurrent() && (timestamp < loaded.readAt || timestamp >= loaded.snapshot.expiresAt)) {
+        val loaded = freshContent()?.loaded ?: return states.value
+        if (timestamp < loaded.readAt || timestamp >= loaded.snapshot.expiresAt) {
             invalidate()
         }
         return states.value
@@ -69,14 +73,12 @@ internal class HistorySnapshotStore(
     fun committed(item: BatteryStatsItem) {
         if (!started || mutationsInProgress != 0) return
         val timestamp = item.timestamp
-        val loadedAt = readAt
+        val loaded = freshContent()?.loaded
+        val loadedAt = loaded?.readAt ?: (readPhase as? ReadPhase.Reading)?.timestamp
         if (item.powerEvent != 0 || (loadedAt != null && timestamp < loadedAt)) {
             invalidate()
         } else if (loadedAt != null) {
-            val latest = (states.value as? State.Content)
-                ?.takeIf { isStateCurrent() }
-                ?.loaded?.snapshot?.chartTailEnd
-                ?: (loadedAt + HISTORY_CHART_MAX_PADDING)
+            val latest = loaded?.snapshot?.chartTailEnd ?: (loadedAt + HISTORY_CHART_MAX_PADDING)
             if (timestamp <= latest) tail[timestamp] = HistorySample.from(item)
         }
     }
@@ -101,7 +103,7 @@ internal class HistorySnapshotStore(
     fun isFresh(loaded: Loaded): Boolean = isFresh(loaded, now())
 
     private fun isFresh(loaded: Loaded, timestamp: Long): Boolean =
-        (current(timestamp) as? State.Content)?.loaded === loaded && isStateCurrent()
+        (current(timestamp) as? State.Content)?.let { it.loaded === loaded && it.refresh == Refresh.Fresh } == true
 
     @Synchronized
     fun resolve(loaded: Loaded, ref: SessionRef): Session? =
@@ -151,14 +153,14 @@ internal class HistorySnapshotStore(
         return if (first <= last) tail.subMap(first, true, last, true).values else emptyList()
     }
 
-    private fun isStateCurrent(): Boolean =
-        (states.value as? State.Content)?.refresh == Refresh.Fresh && stateGeneration == generation
+    private fun freshContent(): State.Content? =
+        (states.value as? State.Content)?.takeIf { it.refresh == Refresh.Fresh }
 
     private fun invalidate(clearVisible: Boolean = false) {
         generation++
         expiry?.cancel()
         expiry = null
-        readAt = null
+        if (readPhase is ReadPhase.Reading) readPhase = ReadPhase.Queued
         tail.clear()
         nextOverview = null
         val content = states.value as? State.Content
@@ -168,25 +170,27 @@ internal class HistorySnapshotStore(
     }
 
     private fun startRead() {
-        if (!started || mutationsInProgress != 0 || reading || isStateCurrent()) return
-        reading = true
+        if (!started || mutationsInProgress != 0 || readPhase != ReadPhase.Idle || freshContent() != null) return
+        readPhase = ReadPhase.Queued
         val content = states.value as? State.Content
         mutableState.value = content?.copy(refresh = Refresh.Refreshing) ?: State.InitialLoading
         scope.launch {
             while (true) {
                 val request = synchronized(this@HistorySnapshotStore) {
                     if (mutationsInProgress != 0) {
-                        reading = false
+                        readPhase = ReadPhase.Idle
                         return@launch
                     }
-                    val timestamp = now()
-                    readAt = timestamp
-                    generation to timestamp
+                    ReadPhase.Reading(generation, now()).also { readPhase = it }
                 }
                 val (version, timestamp) = request
                 val data = try {
                     read(timestamp)
                 } catch (cancelled: CancellationException) {
+                    synchronized(this@HistorySnapshotStore) {
+                        readPhase = ReadPhase.Idle
+                        tail.clear()
+                    }
                     throw cancelled
                 } catch (_: Exception) {
                     null
@@ -195,21 +199,20 @@ internal class HistorySnapshotStore(
                     if (version == generation) {
                         val currentTime = now()
                         if (data == null) {
-                            stateGeneration = -1L
+                            tail.clear()
                             val visible = states.value as? State.Content
                             mutableState.value = visible?.copy(refresh = Refresh.RefreshFailed) ?: State.InitialFailure
                         } else if (currentTime in timestamp until data.snapshot.expiresAt) {
                             tail.tailMap(data.snapshot.chartTailEnd, false).clear()
-                            stateGeneration = version
                             pendingDeletedKeys.clear()
                             mutableState.value = State.Content(Loaded(data, timestamp), Refresh.Fresh)
                             scheduleExpiry(data.snapshot.expiresAt)
                         } else {
-                            readAt = null
+                            readPhase = ReadPhase.Queued
                             tail.clear()
                             return@synchronized
                         }
-                        reading = false
+                        readPhase = ReadPhase.Idle
                         return@launch
                     }
                 }

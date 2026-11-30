@@ -382,13 +382,12 @@ internal fun HistorySessionRow(
 @Composable
 fun HistoryDeleteConfirmDialog(
     selectedCount: Int,
-    deleting: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = cumulusColor()
     AlertDialog(
-        onDismissRequest = { if (!deleting) onDismiss() },
+        onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         titleContentColor = MaterialTheme.colorScheme.primary,
         textContentColor = MaterialTheme.colorScheme.secondary,
@@ -403,18 +402,12 @@ fun HistoryDeleteConfirmDialog(
             Text(text = "确定删除已选的 ${selectedCount} 条历史记录吗？删除后将不再在历史列表中显示，不影响首页 24 小时电量曲线。")
         },
         confirmButton = {
-            TextButton(
-                enabled = !deleting,
-                onClick = onConfirm
-            ) {
+            TextButton(onClick = onConfirm) {
                 Text(text = "删除", color = colors.danger)
             }
         },
         dismissButton = {
-            TextButton(
-                enabled = !deleting,
-                onClick = onDismiss
-            ) {
+            TextButton(onClick = onDismiss) {
                 Text(text = "取消", color = MaterialTheme.colorScheme.secondary)
             }
         }

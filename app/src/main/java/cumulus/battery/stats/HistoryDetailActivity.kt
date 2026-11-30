@@ -27,8 +27,6 @@ import kotlinx.coroutines.withContext
 class HistoryDetailActivity : ComponentActivity() {
     companion object {
         const val EXTRA_SESSION = "history_session"
-        const val EXTRA_FIRST_PERCENTAGE = "history_first_percentage"
-        const val EXTRA_LAST_PERCENTAGE = "history_last_percentage"
     }
 
     private sealed interface Detail {
@@ -65,16 +63,7 @@ class HistoryDetailActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val cached = history.current()
-        val selected = ref
-        if (cached is HistorySnapshotStore.State.Content && selected != null) {
-            val first = intent.getIntExtra(EXTRA_FIRST_PERCENTAGE, -1)
-            val last = intent.getIntExtra(EXTRA_LAST_PERCENTAGE, -1)
-            if (first in 0..100 && last in 0..100) {
-                detail = Detail.Content(HistorySessionSummary(selected, first, last))
-            }
-        }
-        show(cached)
+        show(history.current())
         val root = window.decorView
         root.doOnPreDraw { root.post { firstDraw.complete(Unit) } }
         setCumulusContent {
