@@ -210,17 +210,16 @@ class BatteryDataSQLHelper(context: Context) :
 
     fun readActiveChargingRecords(): List<BatteryStatsItem> = try {
         val records = mutableListOf<BatteryStatsItem>()
-        readableDatabase.query(tableName, columns, null, null, null, null, "sampleId DESC")
-            .use { cursor ->
-                while (cursor.moveToNext()) {
-                    val item = cursor.toRecord()
-                    val next = records.lastOrNull()
-                    if (!item.isActiveChargingSample() || next != null &&
-                        (next.captureId != item.captureId || next.millisSince(item) !in 0L..(HISTORY_GAP_SECONDS * 1000))
-                    ) break
-                    records.add(item)
-                }
+        readableDatabase.query(tableName, columns, null, null, null, null, "sampleId DESC").use { cursor ->
+            while (cursor.moveToNext()) {
+                val item = cursor.toRecord()
+                val next = records.lastOrNull()
+                if (!item.isActiveChargingSample() || next != null &&
+                    (next.captureId != item.captureId || next.millisSince(item) !in 0L..(HISTORY_GAP_SECONDS * 1000))
+                ) break
+                records.add(item)
             }
+        }
         records.asReversed()
     } catch (e: Exception) {
         e.printStackTrace()
