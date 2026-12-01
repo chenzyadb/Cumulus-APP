@@ -198,7 +198,7 @@ private fun HistoryFilterMenuItem(
 }
 
 @Composable
-fun HistoryFilterButton(
+internal fun HistoryFilterButton(
     filter: HistoryFilterSpec,
     enabled: Boolean = true,
     onSelectTier: (HistoryFilterTier) -> Unit,

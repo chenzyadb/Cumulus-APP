@@ -16,7 +16,7 @@ private const val MIN_REMAINING_TIME_SCREEN_ON_DURATION_SECONDS = 60L
 private const val BATTERY_NOMINAL_VOLTAGE = 3.85
 private const val SECONDS_PER_HOUR = 3600.0
 
-fun batterySessionKindFor(batteryStatus: Int): SessionKind =
+internal fun batterySessionKindFor(batteryStatus: Int): SessionKind =
     when (batteryStatus) {
         BatteryManager.BATTERY_STATUS_CHARGING,
         BatteryManager.BATTERY_STATUS_FULL -> SessionKind.CHARGING

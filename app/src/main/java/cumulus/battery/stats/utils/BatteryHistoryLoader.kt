@@ -36,7 +36,7 @@ internal data class PreparedHistoryAnalysis(
     val report: HistoryAnalysis
 )
 
-sealed interface HistoryAnalysis {
+internal sealed interface HistoryAnalysis {
     data class Charging(val report: ChargingAnalysisReport, val device: CurrentDeviceInfo,
         val continuous: Boolean) : HistoryAnalysis
     data class Discharging(val report: PowerConsumptionReport, val apps: Map<String, AppDisplay>) : HistoryAnalysis

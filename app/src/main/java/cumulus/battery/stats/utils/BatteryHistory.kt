@@ -123,6 +123,7 @@ data class HistorySample(
     }
 }
 
+/** Persisted identity of a hidden session. Matching against this key leaves the recorded samples intact. */
 data class DeletedSessionKey(
     val kind: SessionKind,
     val firstTimestamp: Long,
@@ -130,6 +131,7 @@ data class DeletedSessionKey(
     val digest: String
 )
 
+/** Identifies a session across screens. A fresh snapshot must still resolve it before showing details. */
 data class SessionRef(
     val kind: SessionKind,
     val firstTimestamp: Long,
@@ -142,7 +144,7 @@ data class SessionRef(
     val end: SessionBoundary
 ) : Serializable
 
-fun SessionRef.toDeletedKey(): DeletedSessionKey =
+internal fun SessionRef.toDeletedKey(): DeletedSessionKey =
     DeletedSessionKey(kind, firstTimestamp, lastTimestamp, digest)
 
 internal fun chargeSourceFromSamples(kind: SessionKind, samples: List<HistorySample>): ChargeSource {
@@ -302,9 +304,9 @@ class HistorySnapshot private constructor(
     private val tailsByCapture = sessions.filter { it.usesUtcTime }.groupBy { it.endpoint.captureId }
         .mapValues { (_, sessions) -> sessions.maxOf { it.endpoint.chartTime + it.chartPadding * 1000 } }
 
-    fun resolve(ref: SessionRef): Session? = sessions.firstOrNull { it.ref == ref }
+    internal fun resolve(ref: SessionRef): Session? = sessions.firstOrNull { it.ref == ref }
 
-    fun analysis(session: Session, now: Long = builtAt): BatteryStatsRecordAnalysis =
+    internal fun analysis(session: Session, now: Long = builtAt): BatteryStatsRecordAnalysis =
         analysisInput(session, now).analyzer()
 
     internal class AnalysisInput(val session: Session, private val healthRows: List<HistorySample>) {
@@ -356,7 +358,7 @@ class HistorySnapshot private constructor(
         return rowRange(first, last, 0, legacyEnd)
     }
 
-    fun chart(session: Session, now: Long = builtAt, tail: List<HistorySample> = emptyList()): HistoryChart =
+    internal fun chart(session: Session, now: Long = builtAt, tail: List<HistorySample> = emptyList()): HistoryChart =
         chart(session, ChartInput(chartBaseRows(session, now, tail.firstOrNull()?.timestamp), tail))
 
     internal fun chart(session: Session, input: ChartInput, checkActive: () -> Unit = {}): HistoryChart {
@@ -507,7 +509,7 @@ private fun digest(rows: List<HistorySample>): String {
     return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
-fun historyTime(rawSeconds: Long, wallClockEncoding: Boolean, zone: TimeZone,
+internal fun historyTime(rawSeconds: Long, wallClockEncoding: Boolean, zone: TimeZone,
     pattern: String = "MM-dd HH:mm"): String =
     historyFormatter(wallClockEncoding, zone, pattern).format(Date(rawSeconds * 1000))
 
@@ -516,13 +518,13 @@ internal fun historyFormatter(wallClockEncoding: Boolean, zone: TimeZone, patter
         timeZone = if (wallClockEncoding) TimeZone.getTimeZone("UTC") else zone
     }
 
-fun appUsedPercentage(report: BatteryStatsReport, screen: ScreenPowerStats): Double? {
+internal fun appUsedPercentage(report: BatteryStatsReport, screen: ScreenPowerStats): Double? {
     val denominator = screen.averagePower.toDouble() * screen.duration
     if (denominator <= 0) return null
     return report.averagePower.toDouble() * report.duration / denominator * screen.usedPercentage
 }
 
-fun historyRange(start: Long, end: Long, label: (Long, String) -> String): String {
+internal fun historyRange(start: Long, end: Long, label: (Long, String) -> String): String {
     val sameDay = label(start, "yyyyMMdd") == label(end, "yyyyMMdd")
     return label(start, "M月d日 HH:mm") + "~" + label(end, if (sameDay) "HH:mm" else "M月d日 HH:mm")
 }
@@ -530,7 +532,7 @@ fun historyRange(start: Long, end: Long, label: (Long, String) -> String): Strin
 private fun directedSessionDelta(kind: SessionKind, firstPercentage: Int, lastPercentage: Int): Int =
     if (kind == SessionKind.CHARGING) lastPercentage - firstPercentage else firstPercentage - lastPercentage
 
-fun historySessionTitle(kind: SessionKind, firstPercentage: Int, lastPercentage: Int): String {
+internal fun historySessionTitle(kind: SessionKind, firstPercentage: Int, lastPercentage: Int): String {
     val delta = directedSessionDelta(kind, firstPercentage, lastPercentage)
     return when {
         delta > 0 -> if (kind == SessionKind.CHARGING) "充入 ${delta}%" else "使用 ${delta}%"
@@ -539,7 +541,7 @@ fun historySessionTitle(kind: SessionKind, firstPercentage: Int, lastPercentage:
     }
 }
 
-fun historySessionHeadline(kind: SessionKind, firstPercentage: Int, lastPercentage: Int): String {
+internal fun historySessionHeadline(kind: SessionKind, firstPercentage: Int, lastPercentage: Int): String {
     val delta = directedSessionDelta(kind, firstPercentage, lastPercentage)
     return when {
         delta >= 0 -> if (kind == SessionKind.CHARGING) "充入了${delta}%的电量" else "使用了${delta}%的电量"
@@ -577,7 +579,7 @@ private fun Calendar.formatMonthDayHourMinute(): String = String.format(
     get(Calendar.MINUTE)
 )
 
-fun historyDayHeading(timestamp: Long, now: Long, wallClockEncoding: Boolean, zone: TimeZone): String {
+internal fun historyDayHeading(timestamp: Long, now: Long, wallClockEncoding: Boolean, zone: TimeZone): String {
     val target = historyCalendar(timestamp, wallClockEncoding, zone)
     val today = historyCalendar(now, wallClockEncoding, zone)
     if (target.isSameDay(today)) return "今天"
@@ -592,7 +594,7 @@ fun historyDayHeading(timestamp: Long, now: Long, wallClockEncoding: Boolean, zo
     }
 }
 
-fun historySessionTimeRange(start: Long, end: Long, wallClockEncoding: Boolean, zone: TimeZone): String {
+internal fun historySessionTimeRange(start: Long, end: Long, wallClockEncoding: Boolean, zone: TimeZone): String {
     val startCal = historyCalendar(start, wallClockEncoding, zone)
     val endCal = historyCalendar(end, wallClockEncoding, zone)
     if (startCal.isSameDay(endCal)) {

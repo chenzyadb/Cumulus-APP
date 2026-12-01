@@ -203,7 +203,7 @@ class BatteryDataSQLHelper(context: Context) :
         null
     }
 
-    fun readActiveChargingRecords(): List<BatteryStatsItem> = try {
+    internal fun readActiveChargingRecords(): List<BatteryStatsItem> = try {
         val records = mutableListOf<BatteryStatsItem>()
         val database = readableDatabase
         while (true) {
@@ -231,7 +231,7 @@ class BatteryDataSQLHelper(context: Context) :
         emptyList()
     }
 
-    fun readRecentRecords(now: Long, windowSeconds: Long): List<BatteryStatsItem> = try {
+    internal fun readRecentRecords(now: Long, windowSeconds: Long): List<BatteryStatsItem> = try {
         readRecentRecords(readableDatabase, now, windowSeconds)
     } catch (e: Exception) {
         e.printStackTrace()
@@ -253,7 +253,7 @@ class BatteryDataSQLHelper(context: Context) :
         }
     }
 
-    fun readHistorySnapshotInput(now: Long): HistoryDatabaseSnapshot {
+    internal fun readHistorySnapshotInput(now: Long): HistoryDatabaseSnapshot {
         val database = readableDatabase
         return database.transaction(exclusive = false) {
             if (!tableExists(database, tableName)) {
@@ -305,7 +305,7 @@ class BatteryDataSQLHelper(context: Context) :
         ).use { it.moveToFirst() }
 }
 
-data class HistoryDatabaseSnapshot(
+internal data class HistoryDatabaseSnapshot(
     val records: List<BatteryStatsItem>,
     val deletedSessions: Set<DeletedSessionKey>
 )

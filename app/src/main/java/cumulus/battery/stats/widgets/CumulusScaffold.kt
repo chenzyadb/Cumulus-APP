@@ -67,7 +67,7 @@ private fun CumulusTopBarSurface(
 }
 
 @Composable
-fun CumulusBackTopBar(
+internal fun CumulusBackTopBar(
     title: String,
     onBack: () -> Unit,
     navigationIcon: @Composable () -> Unit = {
@@ -112,7 +112,7 @@ fun CumulusBackTopBar(
 }
 
 @Composable
-fun CumulusPageScaffold(
+internal fun CumulusPageScaffold(
     topBar: @Composable () -> Unit,
     content: @Composable (PaddingValues) -> Unit
 ) {
@@ -126,7 +126,7 @@ fun CumulusPageScaffold(
 }
 
 @Composable
-fun CumulusScrollableContent(
+internal fun CumulusScrollableContent(
     innerPadding: PaddingValues,
     horizontalPadding: Dp = 20.dp,
     topSpacing: Dp = 20.dp,
@@ -154,7 +154,7 @@ fun CumulusScrollableContent(
 }
 
 @Composable
-fun CumulusScrollablePage(
+internal fun CumulusScrollablePage(
     title: String,
     onBack: () -> Unit,
     content: @Composable ColumnScope.() -> Unit

@@ -5,10 +5,10 @@ import java.util.PriorityQueue
 const val HISTORY_CHART_MAX_GAP_DP = 12f
 const val HISTORY_CHART_MIN_BLIP_DP = 1f
 
-data class ChartSegment(val network: HistoryNetwork, val samples: List<HistorySample>)
-data class ChartMarker(val network: HistoryNetwork, val sample: HistorySample)
+internal data class ChartSegment(val network: HistoryNetwork, val samples: List<HistorySample>)
+internal data class ChartMarker(val network: HistoryNetwork, val sample: HistorySample)
 
-data class HistoryVisualChart(
+internal data class HistoryVisualChart(
     val contextRuns: List<List<HistorySample>>,
     val selectedSegments: List<ChartSegment>,
     val isolatedPoints: List<ChartMarker>,
@@ -30,7 +30,7 @@ private class ChainNode(
 
 private data class HeapEntry(val nodeIndex: Int, val width: Float, val version: Int)
 
-class HistoryChart(
+internal class HistoryChart(
     val start: Long,
     val end: Long,
     val contextRuns: List<List<HistorySample>>,
@@ -317,7 +317,7 @@ private fun flattenRuns(
     }
 }
 
-fun chartRuns(rows: List<HistorySample>, splitNetwork: Boolean = true): List<List<HistorySample>> {
+internal fun chartRuns(rows: List<HistorySample>, splitNetwork: Boolean = true): List<List<HistorySample>> {
     val runs = mutableListOf<MutableList<HistorySample>>()
     var previous: HistorySample? = null
     for (row in rows) {
@@ -370,7 +370,7 @@ internal fun simplify(samples: List<HistorySample>): List<HistorySample> {
     }
 }
 
-fun historyTickTimes(start: Long, end: Long): List<Long> =
+internal fun historyTickTimes(start: Long, end: Long): List<Long> =
     if (start == end) listOf(start) else if (end - start < 2) listOf(start, end)
     else listOf(start, start + (end - start) / 2, end)
 

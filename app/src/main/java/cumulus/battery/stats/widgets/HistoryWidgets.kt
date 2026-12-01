@@ -52,7 +52,7 @@ internal val HistoryMetricTextBase = TextStyle(
     )
 )
 
-enum class HistoryBadgeSize(
+internal enum class HistoryBadgeSize(
     internal val textStyle: TextStyle,
     internal val horizontalPadding: Dp,
     internal val verticalPadding: Dp,
@@ -91,12 +91,12 @@ enum class HistoryBadgeSize(
     )
 }
 
-fun historyLabel(timestamp: Long, pattern: String = "MM-dd HH:mm", usesUtcTime: Boolean = false): String =
+internal fun historyLabel(timestamp: Long, pattern: String = "MM-dd HH:mm", usesUtcTime: Boolean = false): String =
     historyTime(timestamp, !usesUtcTime && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P,
         TimeZone.getDefault(), pattern)
 
 @Composable
-fun HistoryPage(
+internal fun HistoryPage(
     title: String,
     onBack: () -> Unit,
     navigationIcon: (@Composable () -> Unit)? = null,
@@ -220,7 +220,7 @@ private fun BadgeArrow(
 }
 
 @Composable
-fun HistoryLevelBadge(
+internal fun HistoryLevelBadge(
     kind: SessionKind,
     firstPercentage: Int,
     lastPercentage: Int,
@@ -266,7 +266,7 @@ fun HistoryLevelBadge(
 }
 
 @Composable
-fun HistoryDetailHeader(
+internal fun HistoryDetailHeader(
     headline: String,
     kind: SessionKind,
     firstPercentage: Int,
@@ -285,7 +285,7 @@ fun HistoryDetailHeader(
 }
 
 @Composable
-fun HistoryCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun HistoryCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -297,7 +297,7 @@ fun HistoryCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun HistoryMessage(text: String, action: String? = null, onAction: () -> Unit = {}) {
+internal fun HistoryMessage(text: String, action: String? = null, onAction: () -> Unit = {}) {
     HistoryCard {
         Text(text, fontSize = 14.sp, color = MaterialTheme.colorScheme.secondary)
         if (action != null) TextButton(onClick = onAction) { Text(action, color = cumulusColor().blue) }
@@ -305,7 +305,7 @@ fun HistoryMessage(text: String, action: String? = null, onAction: () -> Unit = 
 }
 
 @Composable
-fun HistorySectionTitle(text: String) {
+internal fun HistorySectionTitle(text: String) {
     Text(
         text,
         Modifier.padding(start = 20.dp, top = 10.dp, bottom = 4.dp),
@@ -316,7 +316,7 @@ fun HistorySectionTitle(text: String) {
 }
 
 @Composable
-fun HistoryHeadline(text: String) {
+internal fun HistoryHeadline(text: String) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val measurer = rememberTextMeasurer()
         val style = LocalTextStyle.current.copy(fontWeight = FontWeight.Bold)
@@ -365,7 +365,7 @@ fun HistoryHeadline(text: String) {
 }
 
 @Composable
-fun HistoryDateRange(start: Long, end: Long, usesUtcTime: Boolean) {
+internal fun HistoryDateRange(start: Long, end: Long, usesUtcTime: Boolean) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val measurer = rememberTextMeasurer()
         val style = LocalTextStyle.current.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold)

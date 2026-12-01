@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
@@ -48,9 +49,9 @@ import cumulus.battery.stats.utils.ScreenPowerStats
 import cumulus.battery.stats.utils.appUsedPercentage
 import java.util.Locale
 
-data class AppDisplay(val name: String, val icon: ImageBitmap)
+internal data class AppDisplay(val name: String, val icon: ImageBitmap)
 
-fun resolveAppDisplay(context: Context, packageName: String): AppDisplay {
+internal fun resolveAppDisplay(context: Context, packageName: String): AppDisplay {
     val info = try { context.packageManager.getApplicationInfo(packageName, 0) }
         catch (_: PackageManager.NameNotFoundException) { null }
     val name = when {
@@ -64,9 +65,9 @@ fun resolveAppDisplay(context: Context, packageName: String): AppDisplay {
     return AppDisplay(name, drawable.toBitmap(80, 80).asImageBitmap())
 }
 
-data class CurrentDeviceInfo(val capacityMah: Int, val health: String, val technology: String, val cycles: Int)
+internal data class CurrentDeviceInfo(val capacityMah: Int, val health: String, val technology: String, val cycles: Int)
 
-fun currentDeviceInfo(context: Context): CurrentDeviceInfo {
+internal fun currentDeviceInfo(context: Context): CurrentDeviceInfo {
     val health = when (BatteryStatsProvider.getBatteryHealth(context)) {
         BatteryManager.BATTERY_HEALTH_GOOD -> "良好"
         BatteryManager.BATTERY_HEALTH_OVERHEAT -> "过热"
@@ -81,7 +82,7 @@ fun currentDeviceInfo(context: Context): CurrentDeviceInfo {
 }
 
 @Composable
-fun BatteryHealthBar(batteryHealth: BatteryHealthReport, device: CurrentDeviceInfo, asOf: String? = null) {
+internal fun BatteryHealthBar(batteryHealth: BatteryHealthReport, device: CurrentDeviceInfo, asOf: String? = null) {
     Column(Modifier.padding(top = 10.dp, bottom = 10.dp).fillMaxWidth()
         .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp)).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -109,7 +110,7 @@ fun BatteryHealthBar(batteryHealth: BatteryHealthReport, device: CurrentDeviceIn
 
 @SuppressLint("DefaultLocale")
 @Composable
-fun ChargingBasicInfoBar(chargingStats: BatteryStatsReport) {
+internal fun ChargingBasicInfoBar(chargingStats: BatteryStatsReport) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -323,7 +324,7 @@ fun ChargingPowerTemperatureChart(chargingStats: BatteryStatsReport) {
 }
 
 @Composable
-fun PowerConsumptionBasicInfoBar(report: PowerConsumptionReport) {
+internal fun PowerConsumptionBasicInfoBar(report: PowerConsumptionReport) {
     val screenOnStats = report.screenOn
     val screenOffStats = report.screenOff
     Column(
@@ -489,9 +490,7 @@ fun PowerConsumptionBasicInfoBar(report: PowerConsumptionReport) {
 }
 
 @Composable
-fun AppDetailsBar(app: AppDisplay, batteryStatsReport: BatteryStatsReport, screenOnStats: ScreenPowerStats) {
-    val appIcon = app.icon
-    val appName = app.name
+internal fun AppDetailsBar(app: AppDisplay, batteryStatsReport: BatteryStatsReport, screenOnStats: ScreenPowerStats) {
     Column(
         modifier = Modifier
             .padding(top = 10.dp)
@@ -512,203 +511,152 @@ fun AppDetailsBar(app: AppDisplay, batteryStatsReport: BatteryStatsReport, scree
                 .height(60.dp)
                 .fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .padding(start = 20.dp)
-                    .fillMaxSize(),
-                horizontalArrangement = Arrangement.Start,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Image(
-                    bitmap = appIcon,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .height(40.dp)
-                        .width(40.dp)
-                )
-                Column(
-                    modifier = Modifier
-                        .padding(start = 20.dp)
-                        .fillMaxHeight()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.Start
-                ) {
-                    Text(
-                        text = appName,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(20.dp),
-                        horizontalArrangement = Arrangement.Start,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "使用时间: ",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = DurationToText(batteryStatsReport.duration),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = cumulusColor().blue,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .padding(end = 20.dp, start = 8.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val usedPercentage = appUsedPercentage(batteryStatsReport, screenOnStats)
-                    val usedPercentageText = when {
-                        usedPercentage == null -> "暂无有效数据"
-                        usedPercentage < 1 -> "<1%"
-                        else -> "${usedPercentage.toInt()}%"
-                    }
-                    Text(
-                        text = usedPercentageText,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = cumulusColor().blue,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            AppDetailsSummary(app, batteryStatsReport, screenOnStats)
         }
         AnimatedVisibility(visible = showMoreDetails) {
-            Column(
-                modifier = Modifier
-                    .padding(start = 20.dp, top = 10.dp, end = 20.dp)
-                    .fillMaxWidth()
-                    .height(190.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                MultiLineChart(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(120.dp),
-                    dataPointList0 = batteryStatsReport.powerDataPoints,
-                    dataPointList1 = batteryStatsReport.temperatureDataPoints,
-                    line0Color = cumulusColor().blue,
-                    line1Color = cumulusColor().pink,
-                    line0Title = "功率(W)",
-                    line1Title = "温度(°C)"
-                )
-                Row(
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .fillMaxWidth()
-                        .height(20.dp),
-                    horizontalArrangement = Arrangement.Start,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "最高功耗: ",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = batteryStatsReport.maxPower.toString(),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = cumulusColor().blue,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "mW, 平均功耗: ",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = batteryStatsReport.averagePower.toString(),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = cumulusColor().blue,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "mW",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .padding(top = 5.dp)
-                        .fillMaxWidth()
-                        .height(20.dp),
-                    horizontalArrangement = Arrangement.Start,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "最高温度: ",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = batteryStatsReport.maxTemperature.toString(),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = cumulusColor().blue,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "°C, 平均温度: ",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = batteryStatsReport.averageTemperature.toString(),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = cumulusColor().blue,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "°C",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+            AppDetailsChart(batteryStatsReport)
         }
     }
+}
+
+@Composable
+private fun AppDetailsSummary(app: AppDisplay, report: BatteryStatsReport, screen: ScreenPowerStats) {
+    Row(
+        modifier = Modifier
+            .padding(start = 20.dp)
+            .fillMaxSize(),
+        horizontalArrangement = Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(
+            bitmap = app.icon,
+            contentDescription = null,
+            modifier = Modifier
+                .height(40.dp)
+                .width(40.dp)
+        )
+        Column(
+            modifier = Modifier
+                .padding(start = 20.dp)
+                .fillMaxHeight()
+                .weight(1f),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.Start
+        ) {
+            Text(
+                text = app.name,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            AppUsageDuration(report.duration)
+        }
+        Row(
+            modifier = Modifier
+                .padding(end = 20.dp, start = 8.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val usedPercentage = appUsedPercentage(report, screen)
+            val usedPercentageText = when {
+                usedPercentage == null -> "暂无有效数据"
+                usedPercentage < 1 -> "<1%"
+                else -> "${usedPercentage.toInt()}%"
+            }
+            Text(
+                text = usedPercentageText,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = cumulusColor().blue,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppUsageDuration(duration: Long) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(20.dp),
+        horizontalArrangement = Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "使用时间: ",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Normal,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = DurationToText(duration),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = cumulusColor().blue,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun AppDetailsChart(report: BatteryStatsReport) {
+    Column(
+        modifier = Modifier
+            .padding(start = 20.dp, top = 10.dp, end = 20.dp)
+            .fillMaxWidth()
+            .height(190.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        MultiLineChart(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(120.dp),
+            dataPointList0 = report.powerDataPoints,
+            dataPointList1 = report.temperatureDataPoints,
+            line0Color = cumulusColor().blue,
+            line1Color = cumulusColor().pink,
+            line0Title = "功率(W)",
+            line1Title = "温度(°C)"
+        )
+        AppDetailsMetricRow("功耗", report.maxPower.toString(), report.averagePower.toString(), "mW", 10.dp)
+        AppDetailsMetricRow("温度", report.maxTemperature.toString(), report.averageTemperature.toString(), "°C", 5.dp)
+    }
+}
+
+@Composable
+private fun AppDetailsMetricRow(metric: String, maximum: String, average: String, unit: String, topPadding: Dp) {
+    Row(
+        modifier = Modifier
+            .padding(top = topPadding)
+            .fillMaxWidth()
+            .height(20.dp),
+        horizontalArrangement = Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AppDetailsMetricText("最高$metric: ")
+        AppDetailsMetricText(maximum, value = true)
+        AppDetailsMetricText("$unit, 平均$metric: ")
+        AppDetailsMetricText(average, value = true)
+        AppDetailsMetricText(unit)
+    }
+}
+
+@Composable
+private fun AppDetailsMetricText(text: String, value: Boolean = false) {
+    Text(
+        text = text,
+        fontSize = 14.sp,
+        fontWeight = if (value) FontWeight.Medium else FontWeight.Normal,
+        color = if (value) cumulusColor().blue else MaterialTheme.colorScheme.primary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
 }

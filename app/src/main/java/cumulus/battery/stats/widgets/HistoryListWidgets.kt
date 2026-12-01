@@ -107,7 +107,7 @@ internal fun HistoryToolbarIconButton(
 }
 
 @Composable
-fun HistorySelectionCloseIcon() {
+internal fun HistorySelectionCloseIcon() {
     Icon(
         imageVector = HistoryCloseIcon,
         contentDescription = "退出多选",
@@ -117,7 +117,7 @@ fun HistorySelectionCloseIcon() {
 }
 
 @Composable
-fun HistoryDeleteAction(enabled: Boolean, onClick: () -> Unit) {
+internal fun HistoryDeleteAction(enabled: Boolean, onClick: () -> Unit) {
     val danger = cumulusColor().danger
     HistoryToolbarIconButton(onClick = onClick, enabled = enabled) {
         Icon(
@@ -130,7 +130,7 @@ fun HistoryDeleteAction(enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun HistorySelectAllAction(allSelected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+internal fun HistorySelectAllAction(allSelected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val activeTint = if (allSelected) cumulusColor().blue else MaterialTheme.colorScheme.primary
     HistoryToolbarIconButton(onClick = onClick, enabled = enabled) {
         Icon(
@@ -143,7 +143,7 @@ fun HistorySelectAllAction(allSelected: Boolean, enabled: Boolean, onClick: () -
 }
 
 @Composable
-fun HistoryDayHeader(
+internal fun HistoryDayHeader(
     text: String,
     selectionMode: Boolean = false,
     allGroupSelected: Boolean = false,
@@ -380,7 +380,7 @@ internal fun HistorySessionRow(
 }
 
 @Composable
-fun HistoryDeleteConfirmDialog(
+internal fun HistoryDeleteConfirmDialog(
     selectedCount: Int,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
