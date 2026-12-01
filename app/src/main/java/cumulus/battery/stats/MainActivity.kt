@@ -79,6 +79,8 @@ import java.util.Locale
 private const val STATS_POLL_INTERVAL_MS = 1_000L
 private const val TRANSITION_RETRY_INTERVAL_MS = 2_000L
 private const val CHARGING_ANALYSIS_REFRESH_INTERVAL_MS = 10_000L
+private const val CHARGING_CHART_REFRESH_INTERVAL_MS = 60_000L
+private const val HOME_CHART_WINDOW_SECONDS = 24L * 60 * 60
 
 private data class MetricSegment(val label: String, val value: String)
 
@@ -570,6 +572,7 @@ class MainActivity : ComponentActivity() {
         statsJob = lifecycleScope.launch {
             var lastKind: SessionKind? = null
             var lastAnalysisRefreshAtMs = 0L
+            var lastChartRefreshAtMs = 0L
             var pendingTransitionRetries = 0
             while (isActive) {
                 val snapshot = withContext(Dispatchers.IO) {
@@ -593,17 +596,34 @@ class MainActivity : ComponentActivity() {
                 val retryDue = !modeFlipped &&
                     pendingTransitionRetries > 0 &&
                     nowMs - lastAnalysisRefreshAtMs >= TRANSITION_RETRY_INTERVAL_MS
-                val periodicChargingDue = kind == SessionKind.CHARGING &&
-                    nowMs - lastAnalysisRefreshAtMs >= CHARGING_ANALYSIS_REFRESH_INTERVAL_MS
-                if (lastKind == null || modeFlipped || retryDue || periodicChargingDue) {
-                    val (usage, activeCharging) = withContext(Dispatchers.IO) {
-                        val analysis = BatteryStatsRecordAnalysis(BatteryStatsRecorder.getRecords())
-                        analysis.analyzeUsage() to analysis.analyzeActiveCharging()
+                val charging = kind == SessionKind.CHARGING
+                val refreshUsage = lastKind == null || (!charging && (modeFlipped || retryDue))
+                val refreshCharging = charging && (lastKind == null || modeFlipped || retryDue ||
+                    nowMs - lastAnalysisRefreshAtMs >= CHARGING_ANALYSIS_REFRESH_INTERVAL_MS)
+                if (refreshUsage) {
+                    usageReport = withContext(Dispatchers.IO) {
+                        BatteryStatsRecordAnalysis(BatteryStatsRecorder.getRecords()).analyzeUsage()
                     }
-                    usageReport = usage
-                    activeChargingSummary = activeCharging
+                    lastChartRefreshAtMs = SystemClock.elapsedRealtime()
+                } else if (charging && nowMs - lastChartRefreshAtMs >= CHARGING_CHART_REFRESH_INTERVAL_MS) {
+                    val chart = withContext(Dispatchers.IO) {
+                        val rows = BatteryStatsRecorder.getRecentRecords(HOME_CHART_WINDOW_SECONDS)
+                        BatteryStatsRecordAnalysis(rows).calculateUsagePercentageDataPoints()
+                    }
+                    usageReport = usageReport.copy(percentageDataPoints = chart)
+                    lastChartRefreshAtMs = SystemClock.elapsedRealtime()
+                }
+
+                if (refreshCharging) {
+                    activeChargingSummary = withContext(Dispatchers.IO) {
+                        BatteryStatsRecordAnalysis(BatteryStatsRecorder.getActiveChargingRecords()).analyzeActiveCharging()
+                    }
+                } else if (!charging) {
+                    activeChargingSummary = null
+                }
+                if (refreshUsage || refreshCharging) {
                     lastAnalysisRefreshAtMs = SystemClock.elapsedRealtime()
-                    if (kind == SessionKind.CHARGING && activeCharging != null) {
+                    if (charging && activeChargingSummary != null) {
                         pendingTransitionRetries = 0
                     } else if (retryDue) {
                         pendingTransitionRetries--

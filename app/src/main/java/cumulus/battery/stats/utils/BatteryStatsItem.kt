@@ -13,7 +13,8 @@ data class BatteryStatsItem(
     var captureId: Long = 0,
     var pluggedType: Int = 0,
     val sampleId: Long = 0,
-    val elapsedRealtimeMs: Long? = null
+    val elapsedRealtimeMs: Long? = null,
+    val bootCount: Int? = null
 ) {
     fun millisSince(previous: BatteryStatsItem): Long =
         sampleIntervalMs(previous.timestamp, previous.captureId, previous.elapsedRealtimeMs,

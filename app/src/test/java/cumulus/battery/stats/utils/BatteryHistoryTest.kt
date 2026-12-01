@@ -15,6 +15,16 @@ class BatteryHistoryTest {
     private fun BatteryStatsItem.recorded(id: Long, elapsedMs: Long) =
         copy(sampleId = id, elapsedRealtimeMs = elapsedMs)
 
+    @Test fun pruningRequiresAgreementBetweenObservedWallAndElapsedTime() {
+        val latest = BatteryStatsItem(timestamp = 1000, elapsedRealtimeMs = 2_000_000)
+        assertTrue(allowsHistoryPruning(latest, 1010, 2_010_000))
+        assertFalse(allowsHistoryPruning(latest, 10_000, 2_010_000))
+        assertFalse(allowsHistoryPruning(latest, 105, 2_010_000))
+        assertFalse(allowsHistoryPruning(latest, 1010, 1000))
+        assertTrue(allowsHistoryPruning(latest.copy(bootCount = 1), 1010, 1000, bootCount = 2))
+        assertFalse(allowsHistoryPruning(latest.copy(bootCount = 1), 900, 1000, bootCount = 2))
+    }
+
     @Test fun wallClockRollbackKeepsBoundaryOrderDurationAndActualChartDates() {
         val open = row(6600, 1, 1, percentage = 32).recorded(1, 1000)
         val middle = row(4800, 1, percentage = 36).recorded(2, 901000)
@@ -199,7 +209,7 @@ class BatteryHistoryTest {
         for (duration in listOf(599L, 600L)) {
             for (endLevel in listOf(49, 50)) {
                 val data = snapshot(row(100, event = 2), row(100 + duration, 1, 1, percentage = endLevel))
-                val summary = data.sessions.single().summary()
+                val summary = data.sessions.single().summary
                 assertEquals(duration < 600L && endLevel == 50, summary.isShortZeroChange)
                 assertEquals(data.sessions.single(), data.resolve(summary.ref))
             }
@@ -340,7 +350,7 @@ class BatteryHistoryTest {
         val prevBefore = full.sessions[0]
         val middle = full.sessions[1]
         val nextBefore = full.sessions[2]
-        assertEquals(ChargeSource.WIRELESS, middle.summary().chargeSource)
+        assertEquals(ChargeSource.WIRELESS, middle.summary.chargeSource)
 
         val after = HistorySnapshot.build(rows, now = 500, deletedSessions = setOf(middle.ref.toDeletedKey()))
         assertEquals(2, after.sessions.size)

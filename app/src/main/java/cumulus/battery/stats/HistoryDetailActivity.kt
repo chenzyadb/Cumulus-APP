@@ -204,7 +204,7 @@ class HistoryDetailActivity : ComponentActivity() {
             prior?.chart as? Section.Ready ?: Section.Pending
         val statistics = prior?.statistics as? Section.Ready ?: Section.Pending
         detail = Detail.Content(
-            summary = session.summary(),
+            summary = session.summary,
             chart = chart,
             statistics = statistics
         )

@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.os.SystemClock
 import androidx.core.database.sqlite.transaction
 
 class BatteryDataSQLHelper(context: Context) :
@@ -19,11 +20,12 @@ class BatteryDataSQLHelper(context: Context) :
             instance ?: BatteryDataSQLHelper(context.applicationContext).also { instance = it }
     }
 
+    private val appContext = context.applicationContext
     private val tableName = "BatteryData"
     private val deletedTableName = "DeletedHistorySessions"
     private val columns = arrayOf("timestamp", "packageName", "batteryStatus", "batteryPercentage",
         "batteryPower", "batteryTemperature", "networkType", "powerConnected", "powerEvent",
-        "captureId", "pluggedType", "sampleId", "elapsedRealtimeMs")
+        "captureId", "pluggedType", "sampleId", "elapsedRealtimeMs", "bootCount")
     private val deletedColumns = arrayOf("sessionKind", "firstTimestamp", "lastTimestamp", "digest")
 
     override fun onCreate(dataBase: SQLiteDatabase?) {
@@ -79,7 +81,8 @@ class BatteryDataSQLHelper(context: Context) :
                 powerEvent INTEGER NOT NULL DEFAULT 0,
                 captureId INTEGER NOT NULL DEFAULT 0,
                 pluggedType INTEGER NOT NULL DEFAULT 0,
-                elapsedRealtimeMs INTEGER
+                elapsedRealtimeMs INTEGER,
+                bootCount INTEGER
             )
         """.trimIndent()
 
@@ -107,13 +110,14 @@ class BatteryDataSQLHelper(context: Context) :
             val now = GetTimeStamp()
             val cutoff = now - HISTORY_WINDOW_SECONDS
             val legacyCutoff = legacyClock(now) - HISTORY_WINDOW_SECONDS
-            if (tableExists(dataBase, tableName)) {
-                dataBase.delete(tableName,
-                    "(elapsedRealtimeMs IS NULL AND timestamp < ?) OR (elapsedRealtimeMs IS NOT NULL AND timestamp < ?)",
-                    arrayOf(legacyCutoff.toString(), cutoff.toString()))
-            }
-            if (tableExists(dataBase, deletedTableName)) {
-                dataBase.delete(deletedTableName, "lastTimestamp < ?", arrayOf(minOf(cutoff, legacyCutoff).toString()))
+            val latest = readLatest(dataBase)
+            if (latest == null || allowsHistoryPruning(latest, now, SystemClock.elapsedRealtime(), currentBootCount(appContext))) {
+                dataBase.transaction {
+                    delete(tableName,
+                        "(elapsedRealtimeMs IS NULL AND timestamp < ?) OR (elapsedRealtimeMs IS NOT NULL AND timestamp < ?)",
+                        arrayOf(legacyCutoff.toString(), cutoff.toString()))
+                    delete(deletedTableName, "lastTimestamp < ?", arrayOf(minOf(cutoff, legacyCutoff).toString()))
+                }
             }
             dataBase.execSQL("PRAGMA synchronous = NORMAL")
             dataBase.execSQL("PRAGMA wal_checkpoint(FULL)")
@@ -139,6 +143,7 @@ class BatteryDataSQLHelper(context: Context) :
                 put("captureId", item.captureId)
                 put("pluggedType", item.pluggedType)
                 put("elapsedRealtimeMs", item.elapsedRealtimeMs)
+                put("bootCount", item.bootCount)
             }
             val sampleId = writableDatabase.insertOrThrow(tableName, null, contentValues)
             item.copy(sampleId = sampleId)
@@ -186,27 +191,16 @@ class BatteryDataSQLHelper(context: Context) :
         return null
     }
 
-    fun readLatest(): BatteryStatsItem? {
-        try {
-            readableDatabase.query(
-                tableName,
-                columns,
-                null,
-                null,
-                null,
-                null,
-                "sampleId DESC",
-                "1"
-            ).use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val item = cursor.toRecord()
-                    return item
-                }
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
+    private fun readLatest(database: SQLiteDatabase): BatteryStatsItem? =
+        database.query(tableName, columns, null, null, null, null, "sampleId DESC", "1").use { cursor ->
+            if (cursor.moveToFirst()) cursor.toRecord() else null
         }
-        return null
+
+    fun readLatest(): BatteryStatsItem? = try {
+        readLatest(readableDatabase)
+    } catch (e: Exception) {
+        e.printStackTrace()
+        null
     }
 
     fun readActiveChargingRecords(): List<BatteryStatsItem> = try {
@@ -319,5 +313,6 @@ data class HistoryDatabaseSnapshot(
 private fun Cursor.toRecord() = BatteryStatsItem(
     getLong(0), getString(1), getInt(2), getInt(3), getInt(4), getInt(5),
     getInt(6), getInt(7), getInt(8), getLong(9), getInt(10), getLong(11),
-    if (isNull(12)) null else getLong(12)
+    if (isNull(12)) null else getLong(12),
+    if (isNull(13)) null else getInt(13)
 )

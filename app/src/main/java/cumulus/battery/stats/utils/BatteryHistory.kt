@@ -162,6 +162,10 @@ data class Session(val ref: SessionRef, val samples: List<HistorySample>, val en
     val duration: Long get() = endpoint.millisSince(samples.first()) / 1000
     val usesUtcTime: Boolean get() = endpoint.elapsedRealtimeMs != null
     internal val chartPadding: Long get() = (duration / 4).coerceIn(1L, HISTORY_CHART_MAX_PADDING)
+    internal val summary by lazy {
+        HistorySessionSummary(ref, samples.first().percentage, endpoint.percentage,
+            chargeSourceFromSamples(ref.kind, samples), duration, usesUtcTime)
+    }
 }
 
 internal data class HistorySessionSummary(
@@ -175,15 +179,6 @@ internal data class HistorySessionSummary(
 
 internal val HistorySessionSummary.isShortZeroChange: Boolean
     get() = firstPercentage == lastPercentage && duration < 10 * 60L
-
-internal fun Session.summary() = HistorySessionSummary(
-    ref,
-    samples.first().percentage,
-    endpoint.percentage,
-    chargeSourceFromSamples(ref.kind, samples),
-    duration,
-    usesUtcTime
-)
 
 internal class HistoryData(val snapshot: HistorySnapshot) {
     val sessions: List<HistorySessionSummary> = snapshot.sessions.asReversed().map(Session::summary)
@@ -432,22 +427,22 @@ class HistorySnapshot private constructor(
             }
             val sessions = mutableListOf<Session>()
             var candidate = mutableListOf<HistorySample>()
-            var mismatch: HistorySample? = null
-            var stateConfirmed = false
+            var unconfirmedPowerChange: HistorySample? = null
+            var matchingSampleSeen = false
             for (row in rows) {
                 val first = candidate.firstOrNull()
                 if (first != null && (first.captureId != row.captureId ||
                     (first.elapsedRealtimeMs == null) != (row.elapsedRealtimeMs == null))
                 ) {
                     candidate.clear()
-                    mismatch = null
-                    stateConfirmed = false
+                    unconfirmedPowerChange = null
+                    matchingSampleSeen = false
                 }
                 val opening = candidate.firstOrNull()
                 val connected = opening?.powerConnected
                 val eventState = when (row.powerEvent) { 1 -> 1; 2 -> 0; else -> null }
                 val usableLevel = row.elapsedRealtimeMs == null || row.percentage in 0..100
-                val pending = mismatch
+                val pending = unconfirmedPowerChange
                 if (eventState != null && row.powerConnected == eventState && usableLevel) {
                     if (opening != null && connected != eventState &&
                         (pending == null || row.millisSince(pending) in 0L..POWER_BROADCAST_SETTLE_MS)
@@ -460,25 +455,24 @@ class HistorySnapshot private constructor(
                     }
                     if (connected != eventState || pending != null) {
                         candidate = mutableListOf(row)
-                        stateConfirmed = false
+                        matchingSampleSeen = false
                     } else candidate.add(row)
-                    mismatch = null
+                    unconfirmedPowerChange = null
                 } else if (opening == null || !usableLevel || row.powerConnected !in 0..1 || eventState != null) {
                     candidate.clear()
-                    mismatch = null
+                    unconfirmedPowerChange = null
                 } else if (row.powerConnected == connected) {
-                    if (pending == null || !stateConfirmed && row.millisSince(opening) in 0L..POWER_BROADCAST_SETTLE_MS) {
+                    if (pending == null || !matchingSampleSeen && row.millisSince(opening) in 0L..POWER_BROADCAST_SETTLE_MS) {
                         candidate.add(row)
-                        stateConfirmed = true
+                        matchingSampleSeen = true
                     } else {
                         candidate.clear()
                     }
-                    mismatch = null
+                    unconfirmedPowerChange = null
                 } else if (row.elapsedRealtimeMs == null) {
                     candidate.clear()
                 } else if (pending == null) {
-                    // Only a prompt, matching power broadcast can close this candidate.
-                    mismatch = row
+                    unconfirmedPowerChange = row
                 }
             }
             val visibleSessions = if (deletedSessions.isEmpty()) {

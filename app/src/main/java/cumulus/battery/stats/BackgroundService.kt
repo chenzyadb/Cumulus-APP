@@ -25,6 +25,7 @@ import cumulus.battery.stats.objects.BatteryStatsRecorder
 import cumulus.battery.stats.utils.BatteryStatsItem
 import cumulus.battery.stats.utils.GetTimeStamp
 import cumulus.battery.stats.utils.HistoryNetwork
+import cumulus.battery.stats.utils.currentBootCount
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -51,7 +52,7 @@ class BackgroundService : AccessibilityService() {
         }
     }
 
-    private class Capture(val id: Long = Random.nextLong(1, Long.MAX_VALUE)) {
+    private class Capture(val bootCount: Int?, val id: Long = Random.nextLong(1, Long.MAX_VALUE)) {
         var lastScreenOn: Boolean? = null
         var lastScreenChangeMs = 0L
         var lastIdleSampleMs: Long? = null
@@ -86,7 +87,7 @@ class BackgroundService : AccessibilityService() {
             val time = ObservationTime()
             val telemetry = lastBatteryBroadcast
             sampler.execute {
-                if (activeCapture === capture) addRecordItem(capture, time, event, telemetry)
+                addRecordItem(capture, time, event, telemetry)
             }
         }
     }
@@ -102,7 +103,7 @@ class BackgroundService : AccessibilityService() {
         BatteryStatsProvider.init(applicationContext)
         BatteryStatsRecorder.init(applicationContext)
         stopCapture()
-        val capture = Capture()
+        val capture = Capture(currentBootCount(applicationContext))
         activeCapture = capture
         BatteryStatsRecorder.optimize()
 
@@ -206,7 +207,8 @@ class BackgroundService : AccessibilityService() {
             powerEvent = powerEvent,
             captureId = capture.id,
             pluggedType = pluggedType,
-            elapsedRealtimeMs = time.elapsedMs
+            elapsedRealtimeMs = time.elapsedMs,
+            bootCount = capture.bootCount
         ))
     }
 
