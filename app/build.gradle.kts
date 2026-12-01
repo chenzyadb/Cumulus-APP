@@ -12,8 +12,8 @@ android {
         applicationId = "cumulus.battery.stats"
         minSdk = 23
         targetSdk = 37
-        versionCode = 101022
-        versionName = "1.1.2"
+        versionCode = 102000
+        versionName = "1.2.0"
 
         vectorDrawables {
             useSupportLibrary = true
