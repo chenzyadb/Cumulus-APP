@@ -1,6 +1,7 @@
 package cumulus.battery.stats.objects
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.os.Handler
 import android.os.Looper
 import cumulus.battery.stats.utils.BatteryDataSQLHelper
@@ -32,15 +33,16 @@ object BatteryStatsRecorder {
 
     fun getRecords(): MutableList<BatteryStatsItem> = sqlHelper?.readAll() ?: mutableListOf()
     fun getLatestRecord(): BatteryStatsItem? = sqlHelper?.readLatest()
-    fun getActiveChargingRecords(): List<BatteryStatsItem> = sqlHelper?.readActiveChargingRecords().orEmpty()
-    fun getRecentRecords(windowSeconds: Long): List<BatteryStatsItem> =
+    internal fun getActiveChargingRecords(): List<BatteryStatsItem> = sqlHelper?.readActiveChargingRecords().orEmpty()
+    internal fun getRecentRecords(windowSeconds: Long): List<BatteryStatsItem> =
         sqlHelper?.readRecentRecords(GetTimeStamp(), windowSeconds).orEmpty()
     fun optimize() { writer.execute { sqlHelper?.optimize() } }
-    fun deleteHistoryData(context: Context, onComplete: (Boolean) -> Unit) {
+    internal fun deleteHistoryData(context: Context, onComplete: (Boolean) -> Unit) {
         mutateHistory(context, clearVisible = true, onComplete = onComplete) { it.deleteAll() }
     }
 
-    fun deleteHistorySessions(
+    /** Hides sessions without removing their samples. Calls [onComplete] on the main thread. */
+    internal fun deleteHistorySessions(
         context: Context,
         keys: Collection<DeletedSessionKey>,
         onComplete: (Boolean) -> Unit
@@ -70,7 +72,7 @@ object BatteryStatsRecorder {
             try {
                 action(checkNotNull(sqlHelper))
                 succeeded = true
-            } catch (e: Exception) {
+            } catch (e: SQLiteException) {
                 e.printStackTrace()
             } finally {
                 store.finishMutation(succeeded, deletedKeys)
